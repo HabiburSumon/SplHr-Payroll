@@ -1,0 +1,125 @@
+import { DataScope } from '../../common/enums';
+
+/** Single source of truth for permission codes. Seeded into the DB on deploy. */
+export const PERMISSIONS: { code: string; module: string; description: string }[] = [
+  { code: 'employee:read', module: 'employee', description: 'View employee records (within data scope)' },
+  { code: 'employee:create', module: 'employee', description: 'Create employees' },
+  { code: 'employee:update', module: 'employee', description: 'Edit employees' },
+  { code: 'employee:delete', module: 'employee', description: 'Delete (soft) employees' },
+  { code: 'employee:export', module: 'employee', description: 'Export employee lists' },
+  { code: 'employee:import', module: 'employee', description: 'Bulk import employees' },
+  { code: 'employee:view-sensitive', module: 'employee', description: 'See NID and bank account numbers unmasked' },
+  { code: 'employee:history', module: 'employee', description: 'View employee change history' },
+  { code: 'department:read', module: 'department', description: 'View departments' },
+  { code: 'department:write', module: 'department', description: 'Create, edit and deactivate departments' },
+  { code: 'designation:read', module: 'designation', description: 'View designations and grades' },
+  { code: 'designation:write', module: 'designation', description: 'Manage designations and grades' },
+  { code: 'user:read', module: 'user', description: 'View user accounts' },
+  { code: 'user:write', module: 'user', description: 'Create, edit, deactivate users and reset passwords' },
+  { code: 'role:read', module: 'role', description: 'View roles and permissions' },
+  { code: 'role:write', module: 'role', description: 'Create and edit roles and permissions' },
+  { code: 'audit:read', module: 'audit', description: 'View the audit log' },
+  { code: 'org:read', module: 'organisation', description: 'View business concerns and units' },
+  { code: 'org:write', module: 'organisation', description: 'Manage business concerns, units and KPI targets' },
+  { code: 'recruitment:read', module: 'recruitment', description: 'View the recruitment tracker and KPIs' },
+  { code: 'recruitment:write', module: 'recruitment', description: 'Create and edit requisitions and review notes' },
+  { code: 'recruitment:export', module: 'recruitment', description: 'Export the recruitment tracker' },
+  { code: 'probation:read', module: 'probation', description: 'View probation records and KPIs (within data scope)' },
+  { code: 'probation:evaluate', module: 'probation', description: 'Submit probation evaluations for direct reports' },
+  { code: 'probation:write', module: 'probation', description: 'Confirm, extend or terminate probation; edit records' },
+  { code: 'probation:export', module: 'probation', description: 'Export the probation tracker' },
+  { code: 'training:read', module: 'training', description: 'View training sessions, hours and KPIs (within data scope)' },
+  { code: 'training:write', module: 'training', description: 'Create sessions, record attendance and scores' },
+  { code: 'training:export', module: 'training', description: 'Export the training tracker' },
+  { code: 'separation:submit', module: 'separation', description: 'Submit your own resignation' },
+  { code: 'separation:read', module: 'separation', description: 'View resignation and separation records and analytics' },
+  { code: 'separation:write', module: 'separation', description: 'Record, accept, complete and edit separations' },
+  { code: 'separation:export', module: 'separation', description: 'Export the separation record' },
+  { code: 'leave:read', module: 'leave', description: 'View leave requests and balances (within data scope)' },
+  { code: 'leave:write', module: 'leave', description: 'Create, edit and cancel leave requests' },
+  { code: 'leave:approve', module: 'leave', description: 'Approve or reject leave requests' },
+  { code: 'leave:export', module: 'leave', description: 'Export leave requests' },
+  { code: 'attendance:read', module: 'attendance', description: 'View attendance records (within data scope)' },
+  { code: 'attendance:write', module: 'attendance', description: 'Record and edit attendance, shifts, holidays and rules' },
+  { code: 'attendance:approve', module: 'attendance', description: 'Approve attendance corrections, exemptions, shift swaps and overtime' },
+  { code: 'attendance:export', module: 'attendance', description: 'Export attendance and leave reports' },
+];
+
+export const ALL_CODES = PERMISSIONS.map((p) => p.code);
+
+export interface RoleSeed {
+  name: string;
+  description: string;
+  dataScope: DataScope;
+  permissions: string[];
+}
+
+export const SYSTEM_ROLES: RoleSeed[] = [
+  {
+    name: 'Super Admin',
+    description: 'System configuration, roles, permissions, audit',
+    dataScope: DataScope.ALL,
+    permissions: ALL_CODES,
+  },
+  {
+    name: 'HR Manager',
+    description: 'Full HR operations, approvals, policy management',
+    dataScope: DataScope.ALL,
+    permissions: ALL_CODES.filter((c) => c !== 'role:write'),
+  },
+  {
+    name: 'HR Executive',
+    description: 'Data entry, recruitment, onboarding, documents',
+    dataScope: DataScope.ALL,
+    permissions: [
+      'employee:read',
+      'employee:create',
+      'employee:update',
+      'employee:import',
+      'employee:export',
+      'employee:history',
+      'department:read',
+      'designation:read',
+      'org:read',
+      'recruitment:read',
+      'recruitment:write',
+      'recruitment:export',
+      'probation:read',
+      'probation:evaluate',
+      'probation:write',
+      'probation:export',
+      'training:read',
+      'training:write',
+      'training:export',
+      'separation:read',
+      'separation:write',
+      'separation:export',
+      'leave:read',
+      'leave:write',
+      'leave:approve',
+      'leave:export',
+      'attendance:read',
+      'attendance:write',
+      'attendance:approve',
+      'attendance:export',
+    ],
+  },
+  {
+    name: 'Department Head',
+    description: 'Line manager view of their department',
+    dataScope: DataScope.DEPARTMENT,
+    permissions: ['employee:read', 'department:read', 'designation:read', 'org:read', 'probation:read', 'probation:evaluate', 'training:read', 'leave:read', 'leave:approve', 'attendance:read', 'attendance:approve'],
+  },
+  {
+    name: 'Line Manager',
+    description: 'View direct reports',
+    dataScope: DataScope.TEAM,
+    permissions: ['employee:read', 'department:read', 'designation:read', 'org:read', 'probation:read', 'probation:evaluate', 'training:read', 'leave:read', 'leave:approve', 'attendance:read', 'attendance:approve'],
+  },
+  {
+    name: 'Employee',
+    description: 'Self-service: own profile',
+    dataScope: DataScope.OWN,
+    permissions: ['employee:read', 'department:read', 'designation:read', 'org:read', 'training:read', 'separation:submit', 'leave:read', 'attendance:read'],
+  },
+];

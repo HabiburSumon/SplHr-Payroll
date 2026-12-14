@@ -1,0 +1,124 @@
+import { MigrationInterface, QueryRunner } from "typeorm";
+
+export class InitialSchema1795667240648 implements MigrationInterface {
+    name = 'InitialSchema1795667240648'
+
+    public async up(queryRunner: QueryRunner): Promise<void> {
+        await queryRunner.query(`CREATE TABLE "audit_logs" ("id" BIGSERIAL NOT NULL, "actor_user_id" uuid, "actor_email" character varying(255), "action" character varying(80) NOT NULL, "entity" character varying(60), "entity_id" character varying(64), "before" jsonb, "after" jsonb, "ip" character varying(64), "user_agent" character varying(255), "created_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), CONSTRAINT "PK_1bb179d048bbc581caa3b013439" PRIMARY KEY ("id"))`);
+        await queryRunner.query(`CREATE INDEX "IDX_cee5459245f652b75eb2759b4c" ON "audit_logs"  ("action") `);
+        await queryRunner.query(`CREATE INDEX "IDX_2cd10fda8276bb995288acfbfb" ON "audit_logs"  ("created_at") `);
+        await queryRunner.query(`CREATE INDEX "IDX_b39ee1a0a5c0693ec9d179f05a" ON "audit_logs"  ("actor_user_id", "created_at") `);
+        await queryRunner.query(`CREATE INDEX "IDX_82edbc5f8a1821ff01b8b9c865" ON "audit_logs"  ("entity", "entity_id") `);
+        await queryRunner.query(`CREATE TABLE "refresh_tokens" ("id" uuid NOT NULL DEFAULT gen_random_uuid(), "user_id" uuid NOT NULL, "family_id" uuid NOT NULL, "token_hash" character varying(64) NOT NULL, "expires_at" TIMESTAMP WITH TIME ZONE NOT NULL, "revoked_at" TIMESTAMP WITH TIME ZONE, "ip" character varying(64), "user_agent" character varying(255), "created_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), CONSTRAINT "PK_7d8bee0204106019488c4c50ffa" PRIMARY KEY ("id"))`);
+        await queryRunner.query(`CREATE INDEX "IDX_3ddc983c5f7bcf132fd8732c3f" ON "refresh_tokens"  ("user_id") `);
+        await queryRunner.query(`CREATE INDEX "IDX_d5e27da0cd39bc3bb2811fc8ba" ON "refresh_tokens"  ("family_id") `);
+        await queryRunner.query(`CREATE UNIQUE INDEX "IDX_a7838d2ba25be1342091b6695f" ON "refresh_tokens"  ("token_hash") `);
+        await queryRunner.query(`CREATE TABLE "grades" ("id" uuid NOT NULL DEFAULT gen_random_uuid(), "code" character varying(20) NOT NULL, "name" character varying(100) NOT NULL, "level" integer NOT NULL, "is_active" boolean NOT NULL DEFAULT true, "created_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), "updated_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), CONSTRAINT "UQ_aed8f750101d1f10aa3d6f78024" UNIQUE ("code"), CONSTRAINT "PK_4740fb6f5df2505a48649f1687b" PRIMARY KEY ("id"))`);
+        await queryRunner.query(`CREATE TABLE "designations" ("id" uuid NOT NULL DEFAULT gen_random_uuid(), "name" character varying(150) NOT NULL, "grade_id" uuid, "department_id" uuid, "is_active" boolean NOT NULL DEFAULT true, "created_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), "updated_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), CONSTRAINT "PK_a0f024b99b1491a03fc421858ea" PRIMARY KEY ("id"))`);
+        await queryRunner.query(`CREATE UNIQUE INDEX "IDX_f733aaf36ae9f5b82d845d4bf4" ON "designations"  ("name", "department_id") `);
+        await queryRunner.query(`CREATE TABLE "employees" ("id" uuid NOT NULL DEFAULT gen_random_uuid(), "employee_no" character varying(20) NOT NULL, "first_name" character varying(100) NOT NULL, "last_name" character varying(100), "photo_url" character varying(500), "date_of_birth" date, "gender" character varying(10), "blood_group" character varying(5), "nid_encrypted" text, "nid_hash" character varying(64), "personal_email" character varying(255), "work_email" character varying(255), "phone" character varying(30), "emergency_contact_name" character varying(150), "emergency_contact_phone" character varying(30), "emergency_contact_relation" character varying(50), "present_address" text, "permanent_address" text, "tin" character varying(30), "bank_name" character varying(100), "bank_branch" character varying(100), "bank_account_name" character varying(150), "bank_account_number_encrypted" text, "employment_type" character varying(20) NOT NULL, "status" character varying(20) NOT NULL DEFAULT 'active', "joining_date" date NOT NULL, "probation_end_date" date, "confirmation_date" date, "work_location" character varying(150), "department_id" uuid, "designation_id" uuid, "grade_id" uuid, "manager_id" uuid, "created_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), "updated_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), "deleted_at" TIMESTAMP WITH TIME ZONE, CONSTRAINT "PK_b9535a98350d5b26e7eb0c26af4" PRIMARY KEY ("id"))`);
+        await queryRunner.query(`CREATE UNIQUE INDEX "IDX_d9efe9b7b295017edab1ef9d7b" ON "employees"  ("employee_no") `);
+        await queryRunner.query(`CREATE UNIQUE INDEX "IDX_4467bfbe0a6a43092613d56291" ON "employees"  ("nid_hash") WHERE "nid_hash" IS NOT NULL`);
+        await queryRunner.query(`CREATE UNIQUE INDEX "IDX_dd308a9f004cd3840072a4315c" ON "employees"  ("work_email") WHERE "work_email" IS NOT NULL AND "deleted_at" IS NULL`);
+        await queryRunner.query(`CREATE INDEX "IDX_faa35befc241081a6b05010396" ON "employees"  ("status") `);
+        await queryRunner.query(`CREATE INDEX "IDX_678a3540f843823784b0fe4a4f" ON "employees"  ("department_id") `);
+        await queryRunner.query(`CREATE INDEX "IDX_2de5d6e4fb3345f18bc467017f" ON "employees"  ("designation_id") `);
+        await queryRunner.query(`CREATE INDEX "IDX_bcdf921072a19dd2758a628c5c" ON "employees"  ("manager_id") `);
+        await queryRunner.query(`CREATE INDEX "IDX_128e230d6e6d8bc89894856841" ON "employees"  ("last_name", "first_name") `);
+        await queryRunner.query(`CREATE TABLE "employee_education" ("id" uuid NOT NULL DEFAULT gen_random_uuid(), "employee_id" uuid NOT NULL, "degree" character varying(150) NOT NULL, "institution" character varying(200) NOT NULL, "field_of_study" character varying(150), "passing_year" integer, "result" character varying(50), CONSTRAINT "PK_29e13ff7f69077fc42445b0c305" PRIMARY KEY ("id"))`);
+        await queryRunner.query(`CREATE INDEX "IDX_7677d15e8f39cd824f6fa94fdb" ON "employee_education"  ("employee_id") `);
+        await queryRunner.query(`CREATE TABLE "employee_experience" ("id" uuid NOT NULL DEFAULT gen_random_uuid(), "employee_id" uuid NOT NULL, "company" character varying(200) NOT NULL, "title" character varying(150) NOT NULL, "from_date" date, "to_date" date, "notes" text, CONSTRAINT "PK_eef81c010bd5d671ec7a096f4c8" PRIMARY KEY ("id"))`);
+        await queryRunner.query(`CREATE INDEX "IDX_9a0805d0f6c0c9e4b6d930a55b" ON "employee_experience"  ("employee_id") `);
+        await queryRunner.query(`CREATE TABLE "employee_changes" ("id" uuid NOT NULL DEFAULT gen_random_uuid(), "employee_id" uuid NOT NULL, "field" character varying(60) NOT NULL, "old_value" text, "new_value" text, "changed_by" uuid, "changed_by_email" character varying(255), "changed_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), CONSTRAINT "PK_f8a1afe52932c1da3ba49539740" PRIMARY KEY ("id"))`);
+        await queryRunner.query(`CREATE INDEX "IDX_941bd4b8c6990ef1a5aa26e9de" ON "employee_changes"  ("employee_id", "changed_at") `);
+        await queryRunner.query(`CREATE TABLE "departments" ("id" uuid NOT NULL DEFAULT gen_random_uuid(), "code" character varying(30) NOT NULL, "name" character varying(150) NOT NULL, "parent_id" uuid, "head_employee_id" uuid, "cost_center" character varying(50), "is_active" boolean NOT NULL DEFAULT true, "created_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), "updated_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), CONSTRAINT "PK_839517a681a86bb84cbcc6a1e9d" PRIMARY KEY ("id"))`);
+        await queryRunner.query(`CREATE UNIQUE INDEX "IDX_91fddbe23e927e1e525c152baa" ON "departments"  ("code") `);
+        await queryRunner.query(`CREATE INDEX "IDX_700b0b13f494cb37b6ca929e79" ON "departments"  ("parent_id") `);
+        await queryRunner.query(`CREATE TABLE "permissions" ("id" uuid NOT NULL DEFAULT gen_random_uuid(), "code" character varying(100) NOT NULL, "module" character varying(50) NOT NULL, "description" character varying(255) NOT NULL, CONSTRAINT "UQ_8dad765629e83229da6feda1c1d" UNIQUE ("code"), CONSTRAINT "PK_920331560282b8bd21bb02290df" PRIMARY KEY ("id"))`);
+        await queryRunner.query(`CREATE TABLE "roles" ("id" uuid NOT NULL DEFAULT gen_random_uuid(), "name" character varying(80) NOT NULL, "description" character varying(255), "is_system" boolean NOT NULL DEFAULT false, "data_scope" character varying(20) NOT NULL DEFAULT 'own', "created_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), "updated_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), CONSTRAINT "UQ_648e3f5447f725579d7d4ffdfb7" UNIQUE ("name"), CONSTRAINT "PK_c1433d71a4838793a49dcad46ab" PRIMARY KEY ("id"))`);
+        await queryRunner.query(`CREATE TABLE "users" ("id" uuid NOT NULL DEFAULT gen_random_uuid(), "email" character varying(255) NOT NULL, "password_hash" character varying(255) NOT NULL, "status" character varying(20) NOT NULL DEFAULT 'active', "must_change_password" boolean NOT NULL DEFAULT true, "failed_login_attempts" integer NOT NULL DEFAULT '0', "locked_until" TIMESTAMP WITH TIME ZONE, "last_login_at" TIMESTAMP WITH TIME ZONE, "password_changed_at" TIMESTAMP WITH TIME ZONE, "employee_id" uuid, "created_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), "updated_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), CONSTRAINT "PK_a3ffb1c0c8416b9fc6f907b7433" PRIMARY KEY ("id"))`);
+        await queryRunner.query(`CREATE UNIQUE INDEX "IDX_97672ac88f789774dd47f7c8be" ON "users"  ("email") `);
+        await queryRunner.query(`CREATE UNIQUE INDEX "IDX_6c555e9caaf67b7d4e6ad04f80" ON "users"  ("employee_id") WHERE "employee_id" IS NOT NULL`);
+        await queryRunner.query(`CREATE TABLE "role_permissions" ("role_id" uuid NOT NULL, "permission_id" uuid NOT NULL, CONSTRAINT "PK_25d24010f53bb80b78e412c9656" PRIMARY KEY ("role_id", "permission_id"))`);
+        await queryRunner.query(`CREATE INDEX "IDX_178199805b901ccd220ab7740e" ON "role_permissions"  ("role_id") `);
+        await queryRunner.query(`CREATE INDEX "IDX_17022daf3f885f7d35423e9971" ON "role_permissions"  ("permission_id") `);
+        await queryRunner.query(`CREATE TABLE "user_roles" ("user_id" uuid NOT NULL, "role_id" uuid NOT NULL, CONSTRAINT "PK_23ed6f04fe43066df08379fd034" PRIMARY KEY ("user_id", "role_id"))`);
+        await queryRunner.query(`CREATE INDEX "IDX_87b8888186ca9769c960e92687" ON "user_roles"  ("user_id") `);
+        await queryRunner.query(`CREATE INDEX "IDX_b23c65e50a758245a33ee35fda" ON "user_roles"  ("role_id") `);
+        await queryRunner.query(`ALTER TABLE "designations" ADD CONSTRAINT "FK_267b690c3f8601f02c2de7c602e" FOREIGN KEY ("grade_id") REFERENCES "grades"("id") ON DELETE RESTRICT ON UPDATE NO ACTION`);
+        await queryRunner.query(`ALTER TABLE "designations" ADD CONSTRAINT "FK_97884615dba807341722aa7aa4b" FOREIGN KEY ("department_id") REFERENCES "departments"("id") ON DELETE RESTRICT ON UPDATE NO ACTION`);
+        await queryRunner.query(`ALTER TABLE "employees" ADD CONSTRAINT "FK_678a3540f843823784b0fe4a4f2" FOREIGN KEY ("department_id") REFERENCES "departments"("id") ON DELETE RESTRICT ON UPDATE NO ACTION`);
+        await queryRunner.query(`ALTER TABLE "employees" ADD CONSTRAINT "FK_2de5d6e4fb3345f18bc467017f0" FOREIGN KEY ("designation_id") REFERENCES "designations"("id") ON DELETE RESTRICT ON UPDATE NO ACTION`);
+        await queryRunner.query(`ALTER TABLE "employees" ADD CONSTRAINT "FK_c34b7eb9e6173d4942aaaa0d3cc" FOREIGN KEY ("grade_id") REFERENCES "grades"("id") ON DELETE RESTRICT ON UPDATE NO ACTION`);
+        await queryRunner.query(`ALTER TABLE "employees" ADD CONSTRAINT "FK_bcdf921072a19dd2758a628c5c0" FOREIGN KEY ("manager_id") REFERENCES "employees"("id") ON DELETE SET NULL ON UPDATE NO ACTION`);
+        await queryRunner.query(`ALTER TABLE "employee_education" ADD CONSTRAINT "FK_7677d15e8f39cd824f6fa94fdb8" FOREIGN KEY ("employee_id") REFERENCES "employees"("id") ON DELETE CASCADE ON UPDATE NO ACTION`);
+        await queryRunner.query(`ALTER TABLE "employee_experience" ADD CONSTRAINT "FK_9a0805d0f6c0c9e4b6d930a55b3" FOREIGN KEY ("employee_id") REFERENCES "employees"("id") ON DELETE CASCADE ON UPDATE NO ACTION`);
+        await queryRunner.query(`ALTER TABLE "employee_changes" ADD CONSTRAINT "FK_924857ee112203c73e4c0737cd0" FOREIGN KEY ("employee_id") REFERENCES "employees"("id") ON DELETE CASCADE ON UPDATE NO ACTION`);
+        await queryRunner.query(`ALTER TABLE "departments" ADD CONSTRAINT "FK_700b0b13f494cb37b6ca929e79b" FOREIGN KEY ("parent_id") REFERENCES "departments"("id") ON DELETE RESTRICT ON UPDATE NO ACTION`);
+        await queryRunner.query(`ALTER TABLE "departments" ADD CONSTRAINT "FK_f4a832f1cb3b714ba6ae7c92872" FOREIGN KEY ("head_employee_id") REFERENCES "employees"("id") ON DELETE SET NULL ON UPDATE NO ACTION`);
+        await queryRunner.query(`ALTER TABLE "role_permissions" ADD CONSTRAINT "FK_178199805b901ccd220ab7740ec" FOREIGN KEY ("role_id") REFERENCES "roles"("id") ON DELETE CASCADE ON UPDATE CASCADE`);
+        await queryRunner.query(`ALTER TABLE "role_permissions" ADD CONSTRAINT "FK_17022daf3f885f7d35423e9971e" FOREIGN KEY ("permission_id") REFERENCES "permissions"("id") ON DELETE CASCADE ON UPDATE CASCADE`);
+        await queryRunner.query(`ALTER TABLE "user_roles" ADD CONSTRAINT "FK_87b8888186ca9769c960e926870" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE`);
+        await queryRunner.query(`ALTER TABLE "user_roles" ADD CONSTRAINT "FK_b23c65e50a758245a33ee35fda1" FOREIGN KEY ("role_id") REFERENCES "roles"("id") ON DELETE CASCADE ON UPDATE CASCADE`);
+    }
+
+    public async down(queryRunner: QueryRunner): Promise<void> {
+        await queryRunner.query(`ALTER TABLE "user_roles" DROP CONSTRAINT "FK_b23c65e50a758245a33ee35fda1"`);
+        await queryRunner.query(`ALTER TABLE "user_roles" DROP CONSTRAINT "FK_87b8888186ca9769c960e926870"`);
+        await queryRunner.query(`ALTER TABLE "role_permissions" DROP CONSTRAINT "FK_17022daf3f885f7d35423e9971e"`);
+        await queryRunner.query(`ALTER TABLE "role_permissions" DROP CONSTRAINT "FK_178199805b901ccd220ab7740ec"`);
+        await queryRunner.query(`ALTER TABLE "departments" DROP CONSTRAINT "FK_f4a832f1cb3b714ba6ae7c92872"`);
+        await queryRunner.query(`ALTER TABLE "departments" DROP CONSTRAINT "FK_700b0b13f494cb37b6ca929e79b"`);
+        await queryRunner.query(`ALTER TABLE "employee_changes" DROP CONSTRAINT "FK_924857ee112203c73e4c0737cd0"`);
+        await queryRunner.query(`ALTER TABLE "employee_experience" DROP CONSTRAINT "FK_9a0805d0f6c0c9e4b6d930a55b3"`);
+        await queryRunner.query(`ALTER TABLE "employee_education" DROP CONSTRAINT "FK_7677d15e8f39cd824f6fa94fdb8"`);
+        await queryRunner.query(`ALTER TABLE "employees" DROP CONSTRAINT "FK_bcdf921072a19dd2758a628c5c0"`);
+        await queryRunner.query(`ALTER TABLE "employees" DROP CONSTRAINT "FK_c34b7eb9e6173d4942aaaa0d3cc"`);
+        await queryRunner.query(`ALTER TABLE "employees" DROP CONSTRAINT "FK_2de5d6e4fb3345f18bc467017f0"`);
+        await queryRunner.query(`ALTER TABLE "employees" DROP CONSTRAINT "FK_678a3540f843823784b0fe4a4f2"`);
+        await queryRunner.query(`ALTER TABLE "designations" DROP CONSTRAINT "FK_97884615dba807341722aa7aa4b"`);
+        await queryRunner.query(`ALTER TABLE "designations" DROP CONSTRAINT "FK_267b690c3f8601f02c2de7c602e"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_b23c65e50a758245a33ee35fda"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_87b8888186ca9769c960e92687"`);
+        await queryRunner.query(`DROP TABLE "user_roles"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_17022daf3f885f7d35423e9971"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_178199805b901ccd220ab7740e"`);
+        await queryRunner.query(`DROP TABLE "role_permissions"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_6c555e9caaf67b7d4e6ad04f80"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_97672ac88f789774dd47f7c8be"`);
+        await queryRunner.query(`DROP TABLE "users"`);
+        await queryRunner.query(`DROP TABLE "roles"`);
+        await queryRunner.query(`DROP TABLE "permissions"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_700b0b13f494cb37b6ca929e79"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_91fddbe23e927e1e525c152baa"`);
+        await queryRunner.query(`DROP TABLE "departments"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_941bd4b8c6990ef1a5aa26e9de"`);
+        await queryRunner.query(`DROP TABLE "employee_changes"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_9a0805d0f6c0c9e4b6d930a55b"`);
+        await queryRunner.query(`DROP TABLE "employee_experience"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_7677d15e8f39cd824f6fa94fdb"`);
+        await queryRunner.query(`DROP TABLE "employee_education"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_128e230d6e6d8bc89894856841"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_bcdf921072a19dd2758a628c5c"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_2de5d6e4fb3345f18bc467017f"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_678a3540f843823784b0fe4a4f"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_faa35befc241081a6b05010396"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_dd308a9f004cd3840072a4315c"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_4467bfbe0a6a43092613d56291"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_d9efe9b7b295017edab1ef9d7b"`);
+        await queryRunner.query(`DROP TABLE "employees"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_f733aaf36ae9f5b82d845d4bf4"`);
+        await queryRunner.query(`DROP TABLE "designations"`);
+        await queryRunner.query(`DROP TABLE "grades"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_a7838d2ba25be1342091b6695f"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_d5e27da0cd39bc3bb2811fc8ba"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_3ddc983c5f7bcf132fd8732c3f"`);
+        await queryRunner.query(`DROP TABLE "refresh_tokens"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_82edbc5f8a1821ff01b8b9c865"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_b39ee1a0a5c0693ec9d179f05a"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_2cd10fda8276bb995288acfbfb"`);
+        await queryRunner.query(`DROP INDEX "public"."IDX_cee5459245f652b75eb2759b4c"`);
+        await queryRunner.query(`DROP TABLE "audit_logs"`);
+    }
+
+}
