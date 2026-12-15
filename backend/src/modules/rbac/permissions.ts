@@ -43,6 +43,9 @@ export const PERMISSIONS: { code: string; module: string; description: string }[
   { code: 'attendance:write', module: 'attendance', description: 'Record and edit attendance, shifts, holidays and rules' },
   { code: 'attendance:approve', module: 'attendance', description: 'Approve attendance corrections, exemptions, shift swaps and overtime' },
   { code: 'attendance:export', module: 'attendance', description: 'Export attendance and leave reports' },
+  { code: 'movement:read', module: 'movement', description: 'View movement logs, conveyance bills and transport rules (within data scope)' },
+  { code: 'movement:write', module: 'movement', description: 'Log movements and manage designation transport rules' },
+  { code: 'movement:export', module: 'movement', description: 'Export monthly conveyance payroll sheets and PDF bills' },
 ];
 
 export const ALL_CODES = PERMISSIONS.map((p) => p.code);
@@ -102,24 +105,27 @@ export const SYSTEM_ROLES: RoleSeed[] = [
       'attendance:write',
       'attendance:approve',
       'attendance:export',
+      'movement:read',
+      'movement:write',
+      'movement:export',
     ],
   },
   {
     name: 'Department Head',
     description: 'Line manager view of their department',
     dataScope: DataScope.DEPARTMENT,
-    permissions: ['employee:read', 'department:read', 'designation:read', 'org:read', 'probation:read', 'probation:evaluate', 'training:read', 'leave:read', 'leave:approve', 'attendance:read', 'attendance:approve'],
+    permissions: ['employee:read', 'department:read', 'designation:read', 'org:read', 'probation:read', 'probation:evaluate', 'training:read', 'leave:read', 'leave:approve', 'attendance:read', 'attendance:approve', 'movement:read', 'movement:write', 'movement:export'],
   },
   {
     name: 'Line Manager',
     description: 'View direct reports',
     dataScope: DataScope.TEAM,
-    permissions: ['employee:read', 'department:read', 'designation:read', 'org:read', 'probation:read', 'probation:evaluate', 'training:read', 'leave:read', 'leave:approve', 'attendance:read', 'attendance:approve'],
+    permissions: ['employee:read', 'department:read', 'designation:read', 'org:read', 'probation:read', 'probation:evaluate', 'training:read', 'leave:read', 'leave:approve', 'attendance:read', 'attendance:approve', 'movement:read', 'movement:write', 'movement:export'],
   },
   {
     name: 'Employee',
     description: 'Self-service: own profile',
     dataScope: DataScope.OWN,
-    permissions: ['employee:read', 'department:read', 'designation:read', 'org:read', 'training:read', 'separation:submit', 'leave:read', 'attendance:read'],
+    permissions: ['employee:read', 'department:read', 'designation:read', 'org:read', 'training:read', 'separation:submit', 'leave:read', 'attendance:read', 'movement:read', 'movement:write', 'movement:export'],
   },
 ];

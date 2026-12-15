@@ -158,3 +158,186 @@ export function buildPdfReport(spec: PdfReportSpec): Buffer {
   const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
   return Buffer.from(body + xref + trailer, 'utf8');
 }
+
+export interface ConveyanceBillEntry {
+  date: string;
+  from: string;
+  to: string;
+  purpose: string;
+  transportMode: string;
+  note?: string | null;
+  amount: number;
+}
+
+export interface ConveyanceBillSpec {
+  companyName?: string;
+  voucherTitle?: string;
+  date: string;
+  employeeNo: string;
+  employeeName: string;
+  designation: string;
+  department: string;
+  projectName: string;
+  entries: ConveyanceBillEntry[];
+  totalAmount: number;
+  preparedBy?: string;
+}
+
+/** Builds an official A4 portrait Conveyance Bill PDF voucher with header, metadata, table, total & signature blocks. */
+export function buildConveyanceBillPdf(spec: ConveyanceBillSpec): Buffer {
+  const pageWidth = 595; // A4 portrait
+  const pageHeight = 842;
+  const margin = 34;
+  const usableWidth = pageWidth - margin * 2;
+  const colWidths = [24, 62, 68, 76, 114, 96, 36, 51]; // sum = 527 = 595 - 68
+  const headers = ['SL', 'Date', 'From', 'To', 'Purpose', 'Transport Mode', 'Note', 'Amount'];
+  const rowHeight = 20;
+  const firstTableTop = pageHeight - 196;
+  const nextTableTop = pageHeight - 92;
+  const bottomReserved = 108;
+
+  const firstPageCap = Math.max(1, Math.floor((firstTableTop - 22 - bottomReserved) / rowHeight));
+  const nextPageCap = Math.max(1, Math.floor((nextTableTop - 22 - bottomReserved) / rowHeight));
+
+  const pages: ConveyanceBillEntry[][] = [];
+  if (spec.entries.length <= firstPageCap) {
+    pages.push(spec.entries);
+  } else {
+    pages.push(spec.entries.slice(0, firstPageCap));
+    for (let idx = firstPageCap; idx < spec.entries.length; idx += nextPageCap) {
+      pages.push(spec.entries.slice(idx, idx + nextPageCap));
+    }
+  }
+
+  const pageStreams: string[] = [];
+  let runningSl = 1;
+
+  for (let p = 0; p < pages.length; p++) {
+    const chunk = pages[p];
+    const cmds: string[] = [];
+    const topY = p === 0 ? firstTableTop : nextTableTop;
+
+    // Company Header
+    cmds.push('0.18 0.30 0.87 rg');
+    cmds.push(`${margin} ${pageHeight - 54} ${usableWidth} 26 re f`);
+    cmds.push('BT /F2 12 Tf 1 1 1 rg');
+    cmds.push(`${margin + 10} ${pageHeight - 45} Td`);
+    cmds.push(`(${pdfEscape(spec.companyName ?? 'SMART PROPERTIES LIMITED')}) Tj ET`);
+
+    cmds.push('BT /F2 11 Tf 0.12 0.16 0.23 rg');
+    cmds.push(`${margin} ${pageHeight - 74} Td`);
+    cmds.push(`(${pdfEscape(spec.voucherTitle ?? 'CONVEYANCE & MOVEMENT BILL VOUCHER')}) Tj ET`);
+
+    if (p === 0) {
+      // Metadata grid box
+      cmds.push('0.96 0.97 0.99 rg');
+      cmds.push(`${margin} ${pageHeight - 178} ${usableWidth} 92 re f`);
+      cmds.push('0.80 0.84 0.90 RG 0.7 w');
+      cmds.push(`${margin} ${pageHeight - 178} ${usableWidth} 92 re S`);
+
+      const metaRows: [string, string, string, string][] = [
+        ['Employee Name:', `${spec.employeeName} (${spec.employeeNo})`, 'Date / Period:', spec.date],
+        ['Designation:', spec.designation, 'Department:', spec.department],
+        ['Unit Name:', spec.projectName, 'Generated:', new Date().toISOString().slice(0, 10)],
+      ];
+      metaRows.forEach(([k1, v1, k2, v2], mi) => {
+        const ly = pageHeight - 106 - mi * 26;
+        cmds.push(`BT /F2 8.5 Tf 0.35 0.42 0.52 rg ${margin + 10} ${ly} Td (${pdfEscape(k1)}) Tj ET`);
+        cmds.push(`BT /F1 9 Tf 0.10 0.14 0.20 rg ${margin + 92} ${ly} Td (${pdfEscape(truncate(v1, 28))}) Tj ET`);
+        cmds.push(`BT /F2 8.5 Tf 0.35 0.42 0.52 rg ${margin + 285} ${ly} Td (${pdfEscape(k2)}) Tj ET`);
+        cmds.push(`BT /F1 9 Tf 0.10 0.14 0.20 rg ${margin + 356} ${ly} Td (${pdfEscape(truncate(v2, 26))}) Tj ET`);
+      });
+    }
+
+    // Table header bar
+    cmds.push('0.12 0.16 0.23 rg');
+    cmds.push(`${margin} ${topY - 18} ${usableWidth} 18 re f`);
+    let hx = margin + 4;
+    headers.forEach((h, hi) => {
+      const maxChars = Math.max(2, Math.floor((colWidths[hi] - 6) / 4.8));
+      cmds.push(`BT /F2 8 Tf 1 1 1 rg ${hx.toFixed(1)} ${topY - 12} Td (${pdfEscape(truncate(h, maxChars))}) Tj ET`);
+      hx += colWidths[hi];
+    });
+
+    if (chunk.length === 0) {
+      cmds.push(`BT /F1 9 Tf 0.4 0.45 0.5 rg ${margin + 8} ${topY - 36} Td (No movement entries recorded.) Tj ET`);
+    } else {
+      chunk.forEach((entry, ei) => {
+        const y = topY - 18 - (ei + 1) * rowHeight;
+        if (ei % 2 === 1) {
+          cmds.push(`0.97 0.98 0.99 rg ${margin} ${y} ${usableWidth} ${rowHeight} re f`);
+        }
+        cmds.push(`0.85 0.88 0.92 RG 0.4 w ${margin} ${y} m ${margin + usableWidth} ${y} l S`);
+        const vals = [
+          String(runningSl++),
+          entry.date,
+          entry.from,
+          entry.to,
+          entry.purpose,
+          entry.transportMode,
+          entry.note ? 'Yes' : '-',
+          entry.amount.toFixed(2),
+        ];
+        let cx = margin + 4;
+        vals.forEach((val, ci) => {
+          const maxChars = Math.max(2, Math.floor((colWidths[ci] - 6) / 4.5));
+          cmds.push(`BT /F1 8 Tf 0.10 0.14 0.20 rg ${cx.toFixed(1)} ${y + 6} Td (${pdfEscape(truncate(val, maxChars))}) Tj ET`);
+          cx += colWidths[ci];
+        });
+      });
+    }
+
+    // Total bar & signature blocks on final page
+    if (p === pages.length - 1) {
+      const totalY = topY - 18 - Math.max(1, chunk.length) * rowHeight - 24;
+      cmds.push(`0.93 0.95 1.00 rg ${margin} ${totalY} ${usableWidth} 22 re f`);
+      cmds.push(`0.18 0.30 0.87 RG 0.8 w ${margin} ${totalY} ${usableWidth} 22 re S`);
+      cmds.push(`BT /F2 9.5 Tf 0.10 0.14 0.20 rg ${margin + 10} ${totalY + 7} Td (TOTAL CONVEYANCE AMOUNT) Tj ET`);
+      cmds.push(`BT /F2 10 Tf 0.18 0.30 0.87 rg ${margin + usableWidth - 110} ${totalY + 7} Td (BDT ${spec.totalAmount.toFixed(2)}) Tj ET`);
+
+      const sigY = 58;
+      const sigBlocks = [
+        { label: 'Prepared by', sub: spec.preparedBy ?? spec.employeeName, x: margin },
+        { label: 'Checked by', sub: 'Accounts / HR', x: margin + 185 },
+        { label: 'Approved by', sub: 'Authorized Signatory', x: margin + 370 },
+      ];
+      sigBlocks.forEach((sb) => {
+        cmds.push(`0.45 0.50 0.58 RG 0.6 w ${sb.x} ${sigY + 18} m ${sb.x + 150} ${sigY + 18} l S`);
+        cmds.push(`BT /F2 8.5 Tf 0.15 0.20 0.28 rg ${sb.x} ${sigY + 6} Td (${pdfEscape(sb.label)}) Tj ET`);
+        cmds.push(`BT /F1 7.5 Tf 0.45 0.50 0.58 rg ${sb.x} ${sigY - 5} Td (${pdfEscape(truncate(sb.sub, 28))}) Tj ET`);
+      });
+    }
+
+    cmds.push(`BT /F1 7.5 Tf 0.5 0.55 0.6 rg ${margin} 22 Td (Page ${p + 1} of ${pages.length}  |  Direct submission - no approval workflow required) Tj ET`);
+    pageStreams.push(cmds.join('\n'));
+  }
+
+  const objects: string[] = [];
+  const pageObjNums = pageStreams.map((_, i) => 5 + i * 2);
+  objects.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj');
+  objects.push(`2 0 obj\n<< /Type /Pages /Kids [${pageObjNums.map((n) => `${n} 0 R`).join(' ')}] /Count ${pageObjNums.length} >>\nendobj`);
+  objects.push('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj');
+  objects.push('4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj');
+
+  pageStreams.forEach((stream, i) => {
+    const pageId = 5 + i * 2;
+    const contentId = pageId + 1;
+    objects.push(
+      `${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentId} 0 R >>\nendobj`,
+    );
+    objects.push(`${contentId} 0 obj\n<< /Length ${Buffer.byteLength(stream, 'utf8')} >>\nstream\n${stream}\nendstream\nendobj`);
+  });
+
+  const offsets: number[] = [0];
+  let body = '%PDF-1.4\n';
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(body, 'utf8'));
+    body += `${obj}\n`;
+  }
+  const xrefStart = Buffer.byteLength(body, 'utf8');
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) {
+    xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  return Buffer.from(`${body}${xref}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`, 'utf8');
+}

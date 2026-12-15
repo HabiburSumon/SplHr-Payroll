@@ -133,6 +133,33 @@ function empName(e?: { firstName: string; lastName?: string | null } | null): st
   return e ? `${e.firstName} ${e.lastName ?? ''}`.trim() : '—';
 }
 
+/** Format day counts with unit label (e.g., "4 Days", "1 Day"). */
+function formatDays(days: number): string {
+  const d = Math.round(days);
+  return d === 1 ? '1 Day' : `${d} Days`;
+}
+
+/** Format work hours dynamically (< 60 min → minutes, ≥ 1 h → decimal hours). */
+function formatWorkHours(hours: number): string {
+  const minutes = Math.round(hours * 60);
+  if (minutes < 60) {
+    return minutes === 0 ? '0 m' : `${minutes} m`;
+  }
+  const h = round(hours, 2);
+  return `${h} h`;
+}
+
+/** Format late/early minutes as hour-and-minute (e.g., "0 m", "45 m", "1 h 15 m", "2 h"). */
+function formatLateEarly(minutes: number): string {
+  const m = Math.round(minutes);
+  if (m === 0) return '0 m';
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  if (h === 0) return `${m} m`;
+  if (rem === 0) return `${h} h`;
+  return `${h} h ${rem} m`;
+}
+
 function toPlain(obj: unknown): Record<string, unknown> | null {
   if (!obj || typeof obj !== 'object') return null;
   const out: Record<string, unknown> = {};
@@ -2017,8 +2044,8 @@ export class LeaveAttendanceService {
         headers: ['Employee ID', 'Name', 'Department', 'Work Days', 'Present', 'Absent', 'Late', 'Early', 'Leave', 'Work Hrs', 'OT Hrs', 'Payable OT', 'Late Ded (d)', 'Unpaid Leave'],
         widths: [13, 22, 18, 10, 9, 9, 8, 8, 8, 10, 10, 11, 12, 12],
         rows: res.data.map((r) => [
-          r.employeeNo, r.name, r.department ?? '', r.workingDays, r.present, r.absent, r.late, r.earlyLeaves,
-          r.onLeave, r.totalWorkHours, r.totalOvertime, r.weightedOtHours, r.lateDeductionDays, r.unpaidLeaveDays,
+          r.employeeNo, r.name, r.department ?? '', formatDays(r.workingDays), r.present, r.absent, formatLateEarly(r.late), formatLateEarly(r.earlyLeaves),
+          r.onLeave, formatWorkHours(r.totalWorkHours), r.totalOvertime, r.weightedOtHours, r.lateDeductionDays, r.unpaidLeaveDays,
         ]),
       };
     }
@@ -2040,7 +2067,7 @@ export class LeaveAttendanceService {
         title: `Leave Balance Report (${year})`,
         headers: ['Employee ID', 'Name', 'Department', 'Leave Type', 'Entitled', 'Carried Fwd', 'Taken', 'Available'],
         widths: [14, 22, 18, 20, 12, 12, 12, 12],
-        rows: rows.map((b) => [b.employee?.employeeNo ?? '', empName(b.employee), b.employee?.department?.name ?? '', LEAVE_LABELS[b.type] ?? b.type, b.entitled, b.carriedForward, b.taken, b.balance]),
+        rows: rows.map((b) => [b.employee?.employeeNo ?? '', empName(b.employee), b.employee?.department?.name ?? '', LEAVE_LABELS[b.type] ?? b.type, formatDays(b.entitled), formatDays(b.carriedForward), formatDays(b.taken), formatDays(b.balance)]),
       };
     }
 
@@ -2054,7 +2081,7 @@ export class LeaveAttendanceService {
         headers: ['Employee ID', 'Name', 'Department', 'Type', 'From', 'To', 'Days', 'Half Day', 'Status', 'Level', 'Reason'],
         widths: [13, 20, 16, 16, 12, 12, 8, 9, 11, 8, 24],
         rows: res.data.map((r) => [
-          r.employeeNo, r.employeeName, r.department ?? '', r.typeLabel, r.fromDate, r.toDate, r.days, r.isHalfDay ? 'Yes' : 'No', r.status, `${r.approvalLevel}/${r.requiredLevels}`, r.reason ?? '',
+          r.employeeNo, r.employeeName, r.department ?? '', r.typeLabel, r.fromDate, r.toDate, formatDays(r.days), r.isHalfDay ? 'Yes' : 'No', r.status, `${r.approvalLevel}/${r.requiredLevels}`, r.reason ?? '',
         ]),
       };
     }
@@ -2124,11 +2151,11 @@ export class LeaveAttendanceService {
     };
     return {
       title: titleMap[report] ?? 'Attendance Report',
-      headers: ['Date', 'Employee ID', 'Name', 'Department', 'Source', 'Status', 'Check In', 'Check Out', 'Work Hrs', 'Late (m)', 'Early (m)', 'OT Hrs', 'Exempt'],
+      headers: ['Date', 'Employee ID', 'Name', 'Department', 'Source', 'Status', 'Check In', 'Check Out', 'Work Hrs', 'Late', 'Early', 'OT Hrs', 'Exempt'],
       widths: [12, 13, 20, 16, 10, 11, 10, 10, 9, 9, 9, 8, 8],
       rows: rows.map((r) => [
         r.date, r.employee?.employeeNo ?? '', empName(r.employee), r.employee?.department?.name ?? '', r.source, r.status,
-        r.checkIn ?? '', r.checkOut ?? '', r.workHours, r.lateMinutes, r.earlyLeaveMinutes, r.overtimeHours, r.isExempt ? 'Yes' : 'No',
+        r.checkIn ?? '', r.checkOut ?? '', formatWorkHours(r.workHours), formatLateEarly(r.lateMinutes), formatLateEarly(r.earlyLeaveMinutes), r.overtimeHours, r.isExempt ? 'Yes' : 'No',
       ]),
     };
   }

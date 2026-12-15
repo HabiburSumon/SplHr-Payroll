@@ -721,6 +721,13 @@ export default function EmployeeDashboard() {
                   }
                 />
               )}
+              {can('movement:read') && (
+                <ShortcutLink
+                  to="/movements"
+                  title="Movement & conveyance"
+                  sub="Log official visits, transport modes & export PDF bills"
+                />
+              )}
               {canReadTraining && (
                 <ShortcutLink
                   to="/training"

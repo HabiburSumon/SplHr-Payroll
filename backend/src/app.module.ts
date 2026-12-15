@@ -21,6 +21,7 @@ import { ReviewsModule } from './modules/reviews/reviews.module';
 import { SeparationModule } from './modules/separation/separation.module';
 import { TrainingModule } from './modules/training/training.module';
 import { LeaveAttendanceModule } from './modules/leave-attendance/leave-attendance.module';
+import { MovementsModule } from './modules/movements/movements.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { DepartmentsModule } from './modules/departments/departments.module';
 import { DesignationsModule } from './modules/designations/designations.module';
@@ -85,6 +86,7 @@ import { UsersModule } from './modules/users/users.module';
     ProbationModule,
     TrainingModule,
     LeaveAttendanceModule,
+    MovementsModule,
     ReviewsModule,
     HealthModule,
   ],

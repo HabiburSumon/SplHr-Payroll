@@ -18,6 +18,7 @@ import Roles from './pages/Roles';
 import Separations from './pages/Separations';
 import Training from './pages/Training';
 import LeaveAttendance from './pages/LeaveAttendance';
+import Movements from './pages/Movements';
 import Users from './pages/Users';
 
 function Protected({ children, perm, anyOf }: { children: ReactNode; perm?: string; anyOf?: string[] }) {
@@ -54,6 +55,7 @@ export default function App() {
         <Route path="probation" element={<Protected perm="probation:read"><Probation /></Protected>} />
         <Route path="training" element={<Protected perm="training:read"><Training /></Protected>} />
         <Route path="leave-attendance" element={<Protected anyOf={['leave:read', 'attendance:read']}><LeaveAttendance /></Protected>} />
+        <Route path="movements" element={<Protected perm="movement:read"><Movements /></Protected>} />
         <Route path="separations" element={<Protected anyOf={['separation:read', 'separation:submit']}><Separations /></Protected>} />
         <Route path="organisation" element={<Protected perm="org:read"><Organisation /></Protected>} />
         <Route path="users" element={<Protected perm="user:read"><Users /></Protected>} />

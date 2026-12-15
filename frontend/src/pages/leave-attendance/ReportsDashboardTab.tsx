@@ -269,22 +269,6 @@ export default function ReportsDashboardTab({
             </div>
 
             <div className="la-report-bar">
-              <div className="la-subnav">
-                <span className="muted small">Quick date:</span>
-                <button type="button" className="btn sm" onClick={() => applyQuickPreset('today')}>
-                  Today ({today})
-                </button>
-                <button type="button" className="btn sm" onClick={() => applyQuickPreset('yesterday')}>
-                  Yesterday
-                </button>
-                <button type="button" className="btn sm" onClick={() => applyQuickPreset('last7')}>
-                  Last 7 Days
-                </button>
-                <button type="button" className="btn sm" onClick={() => applyQuickPreset('month')}>
-                  This Month ({thisMonth()})
-                </button>
-              </div>
-
               {canExportAtt && (
                 <div className="actions">
                   <ExportButton
@@ -301,6 +285,22 @@ export default function ReportsDashboardTab({
                   />
                 </div>
               )}
+
+              <div className="la-subnav">
+                <span className="muted small">Quick date:</span>
+                <button type="button" className="btn sm" onClick={() => applyQuickPreset('today')}>
+                  Today ({today})
+                </button>
+                <button type="button" className="btn sm" onClick={() => applyQuickPreset('yesterday')}>
+                  Yesterday
+                </button>
+                <button type="button" className="btn sm" onClick={() => applyQuickPreset('last7')}>
+                  Last 7 Days
+                </button>
+                <button type="button" className="btn sm" onClick={() => applyQuickPreset('month')}>
+                  This Month ({thisMonth()})
+                </button>
+              </div>
             </div>
 
             {reportQ.isLoading ? (

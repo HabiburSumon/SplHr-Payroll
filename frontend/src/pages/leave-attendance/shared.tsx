@@ -29,17 +29,8 @@ export const ATT_STATUS_TONE: Record<AttendanceStatus, 'green' | 'red' | 'amber'
 };
 
 export const LEAVE_TYPES: LeaveType[] = [
-  'annual',
   'casual',
   'sick',
-  'maternity',
-  'paternity',
-  'marriage',
-  'bereavement',
-  'compensatory',
-  'unpaid',
-  'study',
-  'other',
 ];
 
 export const ATT_STATUSES: AttendanceStatus[] = [

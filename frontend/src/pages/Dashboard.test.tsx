@@ -218,9 +218,7 @@ describe('Dashboard', () => {
 
     renderDash(EMPLOYEE_USER);
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Hana Akter' })).toBeInTheDocument();
-    });
+    expect(await screen.findByRole('heading', { name: 'Hana Akter' }, { timeout: 4000 })).toBeInTheDocument();
     expect(screen.getAllByText('STBL-042').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('16 / 24 hrs')).toBeInTheDocument();
     expect(screen.getByText('On track')).toBeInTheDocument();

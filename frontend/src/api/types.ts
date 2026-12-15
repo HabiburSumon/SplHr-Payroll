@@ -662,3 +662,82 @@ export interface NotificationsPage extends Page<NotificationRow> {
   unreadCount: number;
   byCategory: Partial<Record<NotificationCategory, number>>;
 }
+
+export interface TransportModeRule {
+  id: string;
+  tierName: string;
+  designationKeywords: string[];
+  designationId: string | null;
+  designation?: { id: string; name: string } | null;
+  allowedModes: string[];
+  priority: number;
+  isActive: boolean;
+}
+
+export interface MovementEntryRow {
+  id: string;
+  entryDate: string;
+  fromLocation: string;
+  toLocation: string;
+  purpose: string;
+  transportModes: string[];
+  officeVehicleUsed: boolean;
+  deviationNote: string | null;
+  amount: number;
+  attachmentUrl: string | null;
+  sortOrder: number;
+}
+
+export interface MovementLogRow {
+  id: string;
+  employeeId: string;
+  employeeNo: string;
+  employeeName: string;
+  designation: string;
+  department: string;
+  logDate: string;
+  projectName: string;
+  totalAmount: number;
+  notes: string | null;
+  entries: MovementEntryRow[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MovementContextResponse {
+  employee: {
+    id: string;
+    employeeNo: string;
+    name: string;
+    designationId: string | null;
+    designation: string;
+    departmentId: string | null;
+    department: string;
+    projectName: string;
+  } | null;
+  policy: {
+    tierName: string;
+    allowedModes: string[];
+  };
+  extraDeviationModes: string[];
+  projects: string[];
+}
+
+export interface MovementSummaryRow {
+  employeeId: string;
+  employeeNo: string;
+  employeeName: string;
+  designation: string;
+  department: string;
+  projects: string;
+  movementDays: number;
+  tripCount: number;
+  officeVehicleTrips: number;
+  totalConveyanceAmount: number;
+}
+
+export interface MovementSummaryResponse {
+  period: string;
+  grandTotal: number;
+  rows: MovementSummaryRow[];
+}

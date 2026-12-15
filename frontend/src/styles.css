@@ -225,6 +225,7 @@ a:hover {
   padding: 24px 28px 56px;
   max-width: 1380px;
   width: 100%;
+  min-width: 0;
   margin: 0 auto;
 }
 .page-head {
@@ -252,13 +253,19 @@ a:hover {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
+  min-width: 0;
+  max-width: 100%;
 }
 .card-pad {
   padding: 20px 22px;
 }
 .grid {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
+}
+.grid > * {
+  min-width: 0;
 }
 .grid.cols-2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -409,7 +416,10 @@ legend {
 
 /* ---------- tables ---------- */
 .table-wrap {
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 table {
   width: 100%;
@@ -587,6 +597,7 @@ th button.sort {
 /* ---------- tabs / tree / misc ---------- */
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   border-bottom: 1px solid var(--border);
   margin-bottom: 18px;
@@ -2464,5 +2475,196 @@ th button.sort {
   }
   .role-toggle-pair {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Movement & Conveyance Tracker */
+.mov-autofill-box {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  display: grid;
+  gap: 12px;
+}
+
+.mov-emp-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 0.88rem;
+  align-items: center;
+}
+
+.mov-entry-card {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mov-log-card {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Movement & Conveyance Tracker - Responsive */
+.mov-filter-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.mov-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.mov-filter-row > * {
+  flex: 1 1 170px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mov-filter-row > .actions {
+  flex: 0 0 auto;
+}
+
+.mov-filter-row select,
+.mov-filter-row input {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mov-filter-row input[type="search"] {
+  flex: 1 1 220px;
+  max-width: none;
+}
+
+.mov-export-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.mov-summary-table,
+.mov-entries-table,
+.mov-rules-table {
+  width: 100%;
+  table-layout: auto;
+}
+
+.mov-summary-table th,
+.mov-summary-table td,
+.mov-entries-table th,
+.mov-entries-table td,
+.mov-rules-table th,
+.mov-rules-table td {
+  padding: 10px 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.mov-summary-table th,
+.mov-entries-table th,
+.mov-rules-table th {
+  font-size: 0.72rem;
+  line-height: 1.25;
+  letter-spacing: 0.04em;
+}
+
+.mov-summary-table th.right,
+.mov-summary-table td.right,
+.mov-entries-table th.right,
+.mov-entries-table td.right,
+.mov-entries-table td.mov-date-cell,
+.mov-rules-table th.right,
+.mov-rules-table td.right {
+  white-space: nowrap;
+}
+
+.mov-summary-table .btn,
+.mov-rules-table .btn {
+  padding: 5px 10px;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.mov-log-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.mov-log-header > div:first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.mov-log-header .actions {
+  flex: 0 0 auto;
+}
+
+/* Responsive column hiding */
+@media (max-width: 1024px) {
+  .hide-md {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .hide-sm {
+    display: none;
+  }
+  
+  .mov-filter-row > * {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  
+  .mov-export-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  
+  .mov-export-row .actions {
+    width: 100%;
+    justify-content: stretch;
+  }
+  
+  .mov-export-row .actions > * {
+    flex: 1;
+  }
+  
+  .mov-log-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .mov-log-header > div:first-child {
+    flex: 0 0 auto;
+  }
+  
+  .mov-log-header .actions {
+    width: 100%;
+    justify-content: flex-end;
   }
 }

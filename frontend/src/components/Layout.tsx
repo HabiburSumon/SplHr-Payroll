@@ -21,6 +21,7 @@ const ICONS = {
   shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
   hire: 'M16 11a4 4 0 10-8 0M12 15c-4 0-7 2-7 5h14c0-3-3-5-7-5zM19 4v6M16 7h6',
   clock: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2',
+  route: 'M3 17l6-6 4 4 8-8M17 7h4v4',
   probation: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z',
   book: 'M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2zM4 19a2 2 0 012-2h13',
   payroll: 'M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6',
@@ -63,6 +64,7 @@ export default function Layout() {
     if (!q) return;
     const lower = q.toLowerCase();
     if (lower.includes('dep')) nav('/departments');
+    else if (lower.includes('mov') || lower.includes('conv')) nav('/movements');
     else if (lower.includes('pay') || lower.includes('sal') || lower.includes('rep')) nav('/leave-attendance?tab=reports');
     else if (lower.includes('leave') || lower.includes('att')) nav('/leave-attendance');
     else if (lower.includes('train')) nav('/training');
@@ -214,6 +216,7 @@ export default function Layout() {
             {link('/probation', 'Probation', 'probation', can('probation:read'), 'probation')}
             {link('/training', 'Training', 'book', can('training:read'), 'training')}
             {link('/leave-attendance', 'Leave & Attendance', 'clock', can('leave:read') || can('attendance:read'), ['leave', 'attendance'])}
+            {link('/movements', 'Movement & Conveyance', 'route', can('movement:read'))}
             {/* {link('/leave-attendance?tab=reports', 'Payroll & Salary', 'payroll', can('attendance:export') || can('leave:export') || user?.scope !== 'own')} */}
             {link('/separations', can('separation:read') ? 'Resignation & Separation' : 'My Resignation', 'exit', can('separation:read') || can('separation:submit'), 'separation')}
             {link('/organisation', 'Organisation & KPIs', 'building', can('org:read'))}
