@@ -35,6 +35,7 @@ const EMPLOYEE_USER: Me = {
   id: 'u-1',
   email: 'hana@smart.example',
   employeeId: 'emp-1',
+  photoUrl: null,
   roles: ['Employee'],
   permissions: ['employee:read', 'department:read', 'designation:read', 'org:read', 'training:read', 'separation:submit'],
   scope: 'own',

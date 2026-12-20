@@ -19,7 +19,7 @@ import { SepLite, buildSeparationAnalytics } from './separation.util';
 import { SeparationRecord, SeparationSnapshot } from './separation.entity';
 
 export const SYSTEM_ACTOR: AuthUser = {
-  id: '00000000-0000-0000-0000-000000000000', email: 'system@scheduler', employeeId: null, roles: [], permissions: [], scope: 'all' as never, mustChangePassword: false,
+  id: '00000000-0000-0000-0000-000000000000', email: 'system@scheduler', employeeId: null, photoUrl: null, roles: [], permissions: [], scope: 'all' as never, mustChangePassword: false,
 };
 
 export const REASON_LABEL: Record<string, string> = {

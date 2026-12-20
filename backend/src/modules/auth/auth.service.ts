@@ -11,6 +11,7 @@ import { checkPassword } from '../../common/utils/password-policy';
 import { AuditService } from '../audit/audit.service';
 import { RbacService } from '../rbac/rbac.service';
 import { User } from '../users/user.entity';
+import { Employee } from '../employees/employee.entity';
 import { ARGON_OPTS } from '../users/users.service';
 import { RefreshToken } from './refresh-token.entity';
 
@@ -30,6 +31,7 @@ export class AuthService {
 
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(Employee) private readonly employees: Repository<Employee>,
     @InjectRepository(RefreshToken) private readonly tokens: Repository<RefreshToken>,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
@@ -158,10 +160,16 @@ export class AuthService {
     const user = await this.users.findOne({ where: { id: userId } });
     if (!user || user.status !== UserStatus.ACTIVE) return null;
     const access = await this.rbac.resolveAccess(userId);
+    let photoUrl: string | null = null;
+    if (user.employeeId) {
+      const emp = await this.employees.findOne({ where: { id: user.employeeId }, select: { photoUrl: true } });
+      photoUrl = emp?.photoUrl ?? null;
+    }
     return {
       id: user.id,
       email: user.email,
       employeeId: user.employeeId,
+      photoUrl,
       mustChangePassword: user.mustChangePassword,
       ...access,
     };

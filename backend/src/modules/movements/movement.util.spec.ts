@@ -6,6 +6,7 @@ const SEEDED_RULES: TransportRuleLike[] = [
     tierName: 'Director to GM',
     designationKeywords: ['director', 'managing director', 'general manager', 'gm'],
     allowedModes: ['Taxicab', 'Autorickshaw', 'Rickshaw'],
+    priority: 10,
     isActive: true,
   },
   {
@@ -13,6 +14,7 @@ const SEEDED_RULES: TransportRuleLike[] = [
     tierName: 'DGM to Sr. Manager',
     designationKeywords: ['dgm', 'deputy general manager', 'agm', 'assistant general manager', 'sr. manager', 'senior manager'],
     allowedModes: ['CNG', 'Rickshaw', 'Autorickshaw'],
+    priority: 20,
     isActive: true,
   },
   {
@@ -20,6 +22,7 @@ const SEEDED_RULES: TransportRuleLike[] = [
     tierName: 'Manager to Asst. Manager',
     designationKeywords: ['manager', 'asst. manager', 'assistant manager', 'deputy manager'],
     allowedModes: ['CNG', 'Rickshaw', 'Autorickshaw'],
+    priority: 30,
     isActive: true,
   },
   {
@@ -27,6 +30,7 @@ const SEEDED_RULES: TransportRuleLike[] = [
     tierName: 'Sr. Executive to Executive / Sr. Engineer to Project Engineer / Asst. PE',
     designationKeywords: ['sr. executive', 'executive', 'sr. engineer', 'project engineer', 'asst. pe'],
     allowedModes: ['Bus', 'Rickshaw', 'Autorickshaw'],
+    priority: 40,
     isActive: true,
   },
   {
@@ -34,6 +38,7 @@ const SEEDED_RULES: TransportRuleLike[] = [
     tierName: 'Jr. Executive, Supervisor',
     designationKeywords: ['jr. executive', 'junior executive', 'supervisor'],
     allowedModes: ['Bus', 'Rickshaw', 'Autorickshaw'],
+    priority: 50,
     isActive: true,
   },
   {
@@ -41,6 +46,7 @@ const SEEDED_RULES: TransportRuleLike[] = [
     tierName: 'Office Assistant, Driver',
     designationKeywords: ['office assistant', 'driver'],
     allowedModes: ['Bus', 'Rickshaw', 'Autorickshaw'],
+    priority: 60,
     isActive: true,
   },
 ];

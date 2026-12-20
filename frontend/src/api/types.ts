@@ -6,6 +6,7 @@ export interface Me {
   id: string;
   email: string;
   employeeId: string | null;
+  photoUrl: string | null;
   roles: string[];
   permissions: string[];
   scope: DataScope;

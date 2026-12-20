@@ -30,6 +30,7 @@ const SUPER_ADMIN: Me = {
   id: 'u-sa',
   email: 'admin@example.com',
   employeeId: null,
+  photoUrl: null,
   roles: ['Super Admin'],
   permissions: ['department:read', 'department:write', 'employee:read'],
   scope: 'all',

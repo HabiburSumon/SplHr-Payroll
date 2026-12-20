@@ -149,8 +149,8 @@ export default function Layout() {
               aria-expanded={profileOpen}
               aria-haspopup="menu"
             >
-              <span className="user-avatar mono" aria-hidden="true">
-                {initials(user?.email ?? 'Admin')}
+              <span className="user-avatar" aria-hidden="true">
+                {user?.photoUrl ? <img src={user.photoUrl} alt="" /> : initials(user?.email ?? 'Admin')}
               </span>
               <span className="user-menu-copy">
                 <span className="user-menu-role">{roleText}</span>

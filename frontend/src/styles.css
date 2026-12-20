@@ -198,7 +198,10 @@ a:hover {
   align-items: center;
   gap: 11px;
   font-weight: 500;
-  transition: background 0.16s ease, color 0.16s ease, transform 0.16s ease;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    transform 0.16s ease;
 }
 .nav a:hover {
   background: #f1f5f9;
@@ -1012,8 +1015,8 @@ th button.sort {
 
 .emp-hero {
   background:
-    radial-gradient(520px 260px at 95% -20%, rgba(242, 177, 52, 0.2), transparent 65%),
-    linear-gradient(135deg, #0b302f 0%, #0e4745 55%, #0e6b63 100%);
+    radial-gradient(520px 260px at 95% -20%, #f2b13433, #0000 65%),
+    linear-gradient(135deg, #7436ed 0%, #d341b9 55%, #bd29ed 100%);
   color: #ffffff;
   border-radius: 12px;
   padding: 24px 26px;
@@ -1105,8 +1108,8 @@ th button.sort {
 }
 
 .emp-hero-primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: #f36b1b;
+  border-color: #f5f5f552;
   color: #132422;
 }
 
@@ -1380,7 +1383,9 @@ th button.sort {
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .hamburger-btn:hover {
@@ -1464,7 +1469,10 @@ th button.sort {
   color: var(--text);
   font: inherit;
   font-size: 0.88rem;
-  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .topbar-search input:focus {
@@ -1496,7 +1504,9 @@ th button.sort {
   color: var(--text);
   cursor: pointer;
   font: inherit;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
 }
 
 .user-menu-btn:hover {
@@ -1514,6 +1524,13 @@ th button.sort {
   font-weight: 700;
   display: grid;
   place-items: center;
+  overflow: hidden;
+}
+.user-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .user-menu-copy {
@@ -1894,7 +1911,7 @@ th button.sort {
   font-size: 0.9rem;
   cursor: pointer;
 }
-.check-inline input[type='checkbox'] {
+.check-inline input[type="checkbox"] {
   width: auto;
   margin: 0;
 }
@@ -2178,7 +2195,11 @@ th button.sort {
   cursor: pointer;
   background: #e5e7eb;
   color: #374151;
-  transition: background 0.16s ease, color 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    transform 0.14s ease,
+    box-shadow 0.16s ease;
 }
 
 .role-toggle-btn:hover {
@@ -2208,7 +2229,9 @@ th button.sort {
   justify-content: space-between;
   gap: 14px;
   box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
-  transition: transform 0.18s ease, box-shadow 0.18s ease;
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.18s ease;
 }
 
 .kpi-solid-card:hover {
@@ -2634,26 +2657,26 @@ th button.sort {
   .hide-sm {
     display: none;
   }
-  
+
   .mov-filter-row > * {
     flex: 1 1 100%;
     min-width: 0;
   }
-  
+
   .mov-export-row {
     flex-direction: column;
     align-items: stretch;
   }
-  
+
   .mov-export-row .actions {
     width: 100%;
     justify-content: stretch;
   }
-  
+
   .mov-export-row .actions > * {
     flex: 1;
   }
-  
+
   .mov-log-header {
     flex-direction: column;
     align-items: stretch;
@@ -2662,7 +2685,7 @@ th button.sort {
   .mov-log-header > div:first-child {
     flex: 0 0 auto;
   }
-  
+
   .mov-log-header .actions {
     width: 100%;
     justify-content: flex-end;

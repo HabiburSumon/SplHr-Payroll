@@ -92,8 +92,8 @@ export default function Movements() {
 
       <Tabs
         tabs={[
-          { id: 'logs' as const, label: 'Movement Logs & Payroll' },
-          { id: 'rules' as const, label: 'Transport Policy Rules' },
+          { id: 'logs' as const, label: 'Movement Logs & Conveyance' },
+          // { id: 'rules' as const, label: 'Transport Policy Rules' },
         ]}
         value={tab}
         onChange={setTab}

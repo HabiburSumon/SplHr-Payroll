@@ -7,7 +7,7 @@ import { PasswordChangeGuard, PermissionsGuard } from './guards';
 import { ALLOW_PASSWORD_CHANGE_PENDING, IS_PUBLIC, PERMISSIONS_KEY } from '../decorators';
 
 const user = (over: Partial<AuthUser> = {}): AuthUser => ({
-  id: 'u1', email: 'a@b.com', employeeId: null, roles: [], permissions: [], scope: DataScope.OWN, mustChangePassword: false, ...over,
+  id: 'u1', email: 'a@b.com', employeeId: null, photoUrl: null, roles: [], permissions: [], scope: DataScope.OWN, mustChangePassword: false, ...over,
 });
 
 function ctx(u: AuthUser | undefined, meta: Record<string, unknown>) {
