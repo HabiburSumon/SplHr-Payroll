@@ -182,6 +182,9 @@ export class MovementsService {
   }
 
   async createRule(dto: SaveTransportRuleDto, actor: AuthUser, meta: RequestMeta) {
+    if (actor.scope === DataScope.OWN) {
+      throw new ForbiddenException('Only HR / Managers can manage transport policy rules');
+    }
     const saved = await this.ruleRepo.save(
       this.ruleRepo.create({
         tierName: dto.tierName,
@@ -197,6 +200,9 @@ export class MovementsService {
   }
 
   async updateRule(id: string, dto: UpdateTransportRuleDto, actor: AuthUser, meta: RequestMeta) {
+    if (actor.scope === DataScope.OWN) {
+      throw new ForbiddenException('Only HR / Managers can manage transport policy rules');
+    }
     const cur = await this.ruleRepo.findOne({ where: { id } });
     if (!cur) throw new NotFoundException('Transport mode rule not found');
     const before = { ...cur };
@@ -216,6 +222,9 @@ export class MovementsService {
   }
 
   async deleteRule(id: string, actor: AuthUser, meta: RequestMeta) {
+    if (actor.scope === DataScope.OWN) {
+      throw new ForbiddenException('Only HR / Managers can manage transport policy rules');
+    }
     const cur = await this.ruleRepo.findOne({ where: { id } });
     if (!cur) throw new NotFoundException('Transport mode rule not found');
     await this.ruleRepo.delete(id);
@@ -248,6 +257,7 @@ export class MovementsService {
         purpose: raw.purpose,
         transportModes: normalized.transportModes,
         officeVehicleUsed: normalized.officeVehicleUsed,
+        isFixedConveyance: normalized.isFixedConveyance,
         deviationNote: raw.deviationNote ?? null,
         amount: normalized.amount,
         attachmentUrl: raw.attachmentUrl ?? null,
@@ -277,6 +287,7 @@ export class MovementsService {
         purpose: e.purpose,
         transportModes: e.transportModes,
         officeVehicleUsed: e.officeVehicleUsed,
+        isFixedConveyance: !!e.isFixedConveyance,
         deviationNote: e.deviationNote,
         amount: round2(Number(e.amount)),
         attachmentUrl: e.attachmentUrl,
@@ -327,7 +338,7 @@ export class MovementsService {
     const qb = this.logRepo
       .createQueryBuilder('m')
       .leftJoinAndSelect('m.entries', 'ent')
-      .leftJoinAndSelect('m.employee', 'e')
+      .innerJoinAndSelect('m.employee', 'e', 'e.deletedAt IS NULL')
       .leftJoinAndSelect('e.department', 'dept')
       .leftJoinAndSelect('e.designation', 'desig')
       .where('m.id = :id', { id });
@@ -385,9 +396,14 @@ export class MovementsService {
   async deleteLog(actor: AuthUser, id: string, meta: RequestMeta) {
     const existing = await this.logRepo.findOne({ where: { id } });
     if (!existing) throw new NotFoundException('Movement log not found');
-    await this.loadScopedEmployee(existing.employeeId, actor);
-    if (actor.scope === DataScope.OWN && existing.employeeId !== actor.employeeId) {
-      throw new ForbiddenException('You can only delete your own movement logs');
+    const emp = await this.empRepo.findOne({ where: { id: existing.employeeId }, withDeleted: true });
+    if (emp && !emp.deletedAt) {
+      await this.loadScopedEmployee(existing.employeeId, actor);
+      if (actor.scope === DataScope.OWN && existing.employeeId !== actor.employeeId) {
+        throw new ForbiddenException('You can only delete your own movement logs');
+      }
+    } else if (actor.scope !== DataScope.ALL) {
+      throw new ForbiddenException('Only administrators can delete logs for removed employees');
     }
     await this.logRepo.delete(id);
     await this.audit.log({ action: 'movement.delete', actor, entity: 'movement_log', entityId: id, before: { logDate: existing.logDate, totalAmount: existing.totalAmount }, meta });
@@ -412,10 +428,9 @@ export class MovementsService {
     const qb = this.logRepo
       .createQueryBuilder('m')
       .leftJoinAndSelect('m.entries', 'ent')
-      .leftJoinAndSelect('m.employee', 'e')
+      .innerJoinAndSelect('m.employee', 'e', 'e.deletedAt IS NULL')
       .leftJoinAndSelect('e.department', 'dept')
-      .leftJoinAndSelect('e.designation', 'desig')
-      .where('e.deletedAt IS NULL');
+      .leftJoinAndSelect('e.designation', 'desig');
 
     await this.scope.apply(qb as never, 'e', user);
     if (period) qb.andWhere('m.logDate BETWEEN :from AND :to', { from: period.from, to: period.to });
@@ -447,11 +462,10 @@ export class MovementsService {
     const qb = this.logRepo
       .createQueryBuilder('m')
       .leftJoinAndSelect('m.entries', 'ent')
-      .leftJoinAndSelect('m.employee', 'e')
+      .innerJoinAndSelect('m.employee', 'e', 'e.deletedAt IS NULL')
       .leftJoinAndSelect('e.department', 'dept')
       .leftJoinAndSelect('e.designation', 'desig')
-      .where('e.deletedAt IS NULL')
-      .andWhere('m.logDate BETWEEN :from AND :to', { from: period.from, to: period.to });
+      .where('m.logDate BETWEEN :from AND :to', { from: period.from, to: period.to });
 
     await this.scope.apply(qb as never, 'e', user);
     if (filter.employeeId) qb.andWhere('m.employeeId = :eid', { eid: filter.employeeId });
@@ -585,7 +599,7 @@ export class MovementsService {
       const qb = this.logRepo
         .createQueryBuilder('m')
         .leftJoinAndSelect('m.entries', 'ent')
-        .leftJoinAndSelect('m.employee', 'e')
+        .innerJoinAndSelect('m.employee', 'e', 'e.deletedAt IS NULL')
         .leftJoinAndSelect('e.department', 'dept')
         .leftJoinAndSelect('e.designation', 'desig')
         .where('m.id = :id', { id: query.logId });
@@ -617,7 +631,8 @@ export class MovementsService {
             to: e.toLocation,
             purpose: e.purpose,
             transportMode: e.officeVehicleUsed ? 'Office Vehicle' : e.transportModes.join(' + '),
-            note: e.officeVehicleUsed ? 'Office Vehicle (0)' : e.deviationNote,
+            note: e.officeVehicleUsed ? 'Office Vehicle (0)' : e.isFixedConveyance ? 'Fixed conveyance' : e.deviationNote,
+            isFixedConveyance: !!e.isFixedConveyance,
             amount: Number(e.amount),
           })),
       )

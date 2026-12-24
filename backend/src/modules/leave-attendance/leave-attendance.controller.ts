@@ -128,9 +128,8 @@ export class LeaveAttendanceController {
   // ==================== Leave Type Configurations (B.5) ====================
 
   @Get('leave-types')
-  @RequirePermissions('leave:read')
-  listLeaveTypes() {
-    return this.service.listLeaveTypeConfigs();
+  listLeaveTypes(@CurrentUser() user: AuthUser) {
+    return this.service.listLeaveTypeConfigs(user);
   }
 
   @Post('leave-types')
@@ -166,7 +165,6 @@ export class LeaveAttendanceController {
   }
 
   @Get('leave-requests')
-  @RequirePermissions('leave:read')
   listLeaveRequests(@CurrentUser() user: AuthUser, @Query() query: ListLeaveRequestsDto) {
     return this.service.listLeaveRequests(query, user);
   }
@@ -183,13 +181,11 @@ export class LeaveAttendanceController {
   }
 
   @Get('team-calendar')
-  @RequirePermissions('leave:read')
   teamCalendar(@CurrentUser() user: AuthUser, @Query('month') month?: string, @Query('departmentId') departmentId?: string) {
     return this.service.getTeamLeaveCalendar(user, month, departmentId);
   }
 
   @Get('leave-requests/:id')
-  @RequirePermissions('leave:read')
   getLeaveRequest(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.service.getLeaveRequest(id, user);
   }
@@ -289,6 +285,14 @@ export class LeaveAttendanceController {
   @RequirePermissions('attendance:write')
   biometricImport(@CurrentUser() user: AuthUser, @Body() dto: BiometricImportDto, @ReqMeta() meta: RequestMeta) {
     return this.service.biometricImport(user, dto, meta);
+  }
+
+  @Post('attendance/recalculate')
+  @HttpCode(200)
+  @RequirePermissions('attendance:write')
+  @ApiOperation({ summary: 'Recalculate existing attendance statuses against current shift, holiday, and overtime rules' })
+  recalculateAttendance(@CurrentUser() user: AuthUser, @ReqMeta() meta: RequestMeta) {
+    return this.service.recalculateAllAttendance(user, meta);
   }
 
   @Get('attendance')

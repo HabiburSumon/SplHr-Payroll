@@ -11,8 +11,99 @@ import type {
 } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { Badge, Loading } from "../components/ui";
-import { initials, label } from "../lib/format";
+import { bdt, initials, label, monthLabel, timeAgo } from "../lib/format";
 import EmployeeDashboard from "./EmployeeDashboard";
+
+interface DepartmentSalaryRow {
+  department: string;
+  amount: number;
+  disbursed: number;
+  pending: number;
+  employeeCount: number;
+}
+
+interface DashboardPayrollOverview {
+  monthlyCommittedNet: number;
+  monthlyCommittedGross: number;
+  payrollTotal?: number;
+  latestRunMonth?: string | null;
+  pendingRuns: number;
+  latestRun: { month: string; totalNet: number; status: string } | null;
+  departmentSalaries?: DepartmentSalaryRow[];
+}
+
+interface AuditLogRow {
+  id: string;
+  actorEmail: string | null;
+  action: string;
+  entity: string | null;
+  createdAt: string;
+}
+
+function compactBdt(amount: number): string {
+  const n = Number(amount || 0);
+  if (!Number.isFinite(n) || n === 0) return "৳0";
+  if (Math.abs(n) >= 10_000_000) return `৳${(n / 10_000_000).toFixed(2)}Cr`;
+  if (Math.abs(n) >= 100_000) return `৳${(n / 100_000).toFixed(1)}L`;
+  if (Math.abs(n) >= 1_000) return `৳${(n / 1_000).toFixed(1)}K`;
+  return `৳${Math.round(n).toLocaleString("en-US")}`;
+}
+
+function actorDisplayName(email: string | null | undefined): string {
+  if (!email) return "System";
+  const local = email.split("@")[0] ?? email;
+  return local
+    .replace(/[._-]+/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+const ACTION_LABELS: Record<string, string> = {
+  "employee.create": "Added new employee",
+  "employee.update": "Updated employee profile",
+  "employee.delete": "Removed employee",
+  "employee.cv.export": "Downloaded employee CV",
+  "leave_request.create": "Submitted leave request",
+  "leave_request.l1_approved": "Approved leave (1/2)",
+  "leave_request.approved": "Approved leave (2/2)",
+  "leave_request.rejected": "Rejected leave request",
+  "leave_request.cancel": "Cancelled leave request",
+  "attendance.check_in": "Checked in",
+  "attendance.check_out": "Checked out",
+  "attendance.recalculate": "Recalculated attendance rules",
+  "movement.create": "Logged movement & conveyance",
+  "movement.update": "Updated movement log",
+  "movement.delete": "Deleted movement log",
+  "payroll.pay_run.create": "Created payroll batch",
+  "payroll.pay_run.update": "Updated payroll batch",
+  "payroll.pay_run.status": "Updated payroll status",
+  "payroll.structure.upsert": "Updated salary structure",
+  "department.create": "Created department",
+  "department.update": "Updated department",
+  "user.create": "Created user account",
+  "user.delete": "Deleted user account",
+  "role.update": "Updated role permissions",
+  "auth.login": "Signed in",
+};
+
+function formatAuditAction(action: string): string {
+  if (ACTION_LABELS[action]) return ACTION_LABELS[action];
+  return action
+    .replace(/[._-]+/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function activityColor(action: string): string {
+  if (action.startsWith("employee")) return "#0E8A3E";
+  if (action.startsWith("leave")) return "#2B44D9";
+  if (action.startsWith("payroll")) return "#5B2CE6";
+  if (action.startsWith("movement")) return "#00A389";
+  if (action.startsWith("attendance")) return "#FF8A00";
+  return "#64748B";
+}
+
+function shortDeptLabel(name: string, max = 12): string {
+  return name.length > max ? `${name.slice(0, max - 1)}…` : name;
+}
 
 function flatten(nodes: DepartmentNode[]): DepartmentNode[] {
   return nodes.flatMap((n) => [n, ...flatten(n.children)]);
@@ -55,61 +146,6 @@ const CHART_PALETTE = [
   "#FF8A00",
 ];
 
-const SALARY_TREND = [
-  { month: "Jan", disbursed: 148, pending: 24 },
-  { month: "Feb", disbursed: 162, pending: 19 },
-  { month: "Mar", disbursed: 155, pending: 28 },
-  { month: "Apr", disbursed: 178, pending: 22 },
-  { month: "May", disbursed: 184, pending: 16 },
-  { month: "Jun", disbursed: 196, pending: 21 },
-  { month: "Jul", disbursed: 190, pending: 25 },
-  { month: "Aug", disbursed: 210, pending: 18 },
-  { month: "Sep", disbursed: 218, pending: 15 },
-  { month: "Oct", disbursed: 228, pending: 14 },
-];
-
-const UNIT_SALARY_ROWS = [
-  { unit: "Head Office", amount: "$24.6K", pct: 84, color: "#5B2CE6" },
-  { unit: "Property Division", amount: "$16.2K", pct: 62, color: "#34C38F" },
-  { unit: "Mirpur Project", amount: "$11.4K", pct: 45, color: "#F1B44C" },
-  { unit: "Operations Unit", amount: "$6.2K", pct: 28, color: "#F46A6A" },
-];
-
-const DEFAULT_ACTIVITIES = [
-  {
-    id: "a1",
-    actor: "HR",
-    name: "Nadia Islam",
-    action: "Approved leave request",
-    time: "1 hour ago",
-    color: "#2B44D9",
-  },
-  {
-    id: "a2",
-    actor: "SA",
-    name: "Super Admin",
-    action: "Added new employee",
-    time: "3 hours ago",
-    color: "#0E8A3E",
-  },
-  {
-    id: "a3",
-    actor: "DH",
-    name: "Tariq Rahman",
-    action: "Updated department hierarchy",
-    time: "5 hours ago",
-    color: "#5B2CE6",
-  },
-  {
-    id: "a4",
-    actor: "HR",
-    name: "HR Executive",
-    action: "Completed probation review",
-    time: "1 day ago",
-    color: "#FF8A00",
-  },
-];
-
 export default function Dashboard() {
   const { user } = useAuth();
   const isSuperAdmin = !!user?.roles.includes("Super Admin");
@@ -127,6 +163,8 @@ function AdminDashboard() {
 
   const canEmployees = can("employee:read");
   const canDepartments = can("department:read");
+  const canPayroll = can("payroll:read");
+  const canAudit = can("audit:read");
 
   const totalQ = useQuery({
     queryKey: ["dash", "total"],
@@ -172,6 +210,22 @@ function AdminDashboard() {
     queryFn: async () =>
       (await api.get<DepartmentNode[]>("/departments/tree")).data,
   });
+  const payrollQ = useQuery({
+    queryKey: ["dash", "payroll-overview"],
+    enabled: canPayroll,
+    queryFn: async () =>
+      (await api.get<DashboardPayrollOverview>("/payroll/overview")).data,
+  });
+  const auditQ = useQuery({
+    queryKey: ["dash", "recent-activities"],
+    enabled: canAudit,
+    queryFn: async () =>
+      (
+        await api.get<Page<AuditLogRow>>("/audit-logs", {
+          params: { page: 1, limit: 12 },
+        })
+      ).data,
+  });
 
   const formattedDate = new Date().toLocaleDateString("en-GB", {
     weekday: "short",
@@ -208,8 +262,28 @@ function AdminDashboard() {
 
   const empCount = totalQ.data ?? 0;
   const deptCount = flatDepts.length;
-  const probLeaveCount = (probationQ.data ?? 0) + (noticeQ.data ?? 0);
   const leaveCount = totalLeaveQ.data ?? 0;
+  const payrollTotal = payrollQ.data?.payrollTotal ?? payrollQ.data?.monthlyCommittedNet ?? 0;
+  const latestRunMonth = payrollQ.data?.latestRunMonth ?? payrollQ.data?.latestRun?.month ?? null;
+  const deptSalaries = payrollQ.data?.departmentSalaries ?? [];
+  const maxDeptSalary = Math.max(...deptSalaries.map((r) => Math.max(r.amount, r.disbursed, r.pending)), 0);
+  const chartMaxRaw = Math.max(...deptSalaries.map((r) => Math.max(r.disbursed, r.pending)), 0);
+  const chartCeiling = chartMaxRaw > 0 ? Math.ceil(chartMaxRaw / 50000) * 50000 : 100000;
+  const chartTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(chartCeiling * f));
+
+  const recentActivities = (auditQ.data?.data ?? [])
+    .filter((a) => !["employee.sensitive.view", "auth.refresh"].includes(a.action))
+    .slice(0, 5)
+    .map((a) => {
+      const name = actorDisplayName(a.actorEmail);
+      return {
+        id: a.id,
+        name,
+        action: formatAuditAction(a.action),
+        time: timeAgo(a.createdAt),
+        color: activityColor(a.action),
+      };
+    });
   const alertsList = [
     {
       id: "al-1",
@@ -235,8 +309,8 @@ function AdminDashboard() {
       sub: "Multi-level team leave requests & attendance logs",
       badge: "Review queue",
       tone: "teal" as const,
-      to: "/leave-attendance?tab=leave",
-      actionLabel: "Open Leave Tab",
+      to: "/leave",
+      actionLabel: "Open Leave",
     },
   ];
 
@@ -357,36 +431,30 @@ function AdminDashboard() {
           </div>
         </Link>
 
-        <Link to="/probation" className="kpi-solid-card kpi-red">
+        <Link
+          to="/payroll"
+          className="kpi-solid-card kpi-red"
+          title={bdt(payrollTotal)}
+        >
           <div>
-            <div className="kpi-solid-label">On Probation </div>
+            <div className="kpi-solid-label">
+              Payroll{latestRunMonth ? ` (${monthLabel(latestRunMonth)})` : ""}
+            </div>
             <div className="kpi-solid-value mono">
-              {probationQ.isLoading ? "…" : probLeaveCount}
+              {payrollQ.isLoading ? "…" : compactBdt(payrollTotal)}
             </div>
           </div>
           <div
             className="kpi-icon-box"
-            style={{ color: "#E04343" }}
+            style={{ color: "#E04343", fontSize: "1.65rem", fontWeight: 700, lineHeight: 1 }}
             aria-hidden="true"
           >
-            <svg
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <rect x="3" y="4" width="18" height="18" rx="2" />
-              <path d="M16 2v4M8 2v4M3 10h18M9 16l2 2 4-4" />
-            </svg>
+            ৳
           </div>
         </Link>
 
         <Link
-          to="/leave-attendance?tab=reports"
+          to="/leave?tab=reports"
           className="kpi-solid-card kpi-green"
         >
           <div>
@@ -553,122 +621,132 @@ function AdminDashboard() {
           )}
         </div>
 
-        {/* Right Card: TOTAL SALARY BY UNIT */}
+        {/* Right Card: TOTAL SALARY BY DEPARTMENT */}
         <div className="card card-pad chart-card">
           <div className="chart-card-head">
-            <h2 className="chart-title">TOTAL SALARY BY UNIT</h2>
+            <h2 className="chart-title">TOTAL SALARY BY DEPARTMENT</h2>
             <span
               className="chart-tooltip mono"
               style={{
-                opacity: hoverBar !== null && SALARY_TREND[hoverBar] ? 1 : 0,
+                opacity: hoverBar !== null && deptSalaries[hoverBar] ? 1 : 0,
               }}
             >
-              {hoverBar !== null && SALARY_TREND[hoverBar]
-                ? `${SALARY_TREND[hoverBar].month}: $${SALARY_TREND[hoverBar].disbursed}k Disbursed · $${SALARY_TREND[hoverBar].pending}k Pending`
-                : "Hover a month"}
+              {hoverBar !== null && deptSalaries[hoverBar]
+                ? `${deptSalaries[hoverBar].department}: ${bdt(deptSalaries[hoverBar].disbursed)} Disbursed · ${bdt(deptSalaries[hoverBar].pending)} Pending`
+                : "Hover a department"}
             </span>
           </div>
 
-          <div className="bar-chart-wrap">
-            <svg
-              viewBox="0 0 540 230"
-              className="bar-svg"
-              role="img"
-              aria-label="Total salary by unit monthly bar chart"
-              onMouseLeave={() => setHoverBar(null)}
-            >
-              {[0, 50, 100, 150, 200, 250].map((tick) => {
-                const y = 190 - (tick / 250) * 165;
-                return (
-                  <g key={tick}>
-                    <line
-                      x1="42"
-                      y1={y}
-                      x2="525"
-                      y2={y}
-                      stroke="#E2E8F0"
-                      strokeDasharray={tick === 0 ? undefined : "3 3"}
-                    />
-                    <text
-                      x="34"
-                      y={y + 4}
-                      textAnchor="end"
-                      fontSize="10"
-                      fill="#64748B"
-                    >
-                      {tick === 0 ? "0" : `${tick}k`}
-                    </text>
-                  </g>
-                );
-              })}
-              {SALARY_TREND.map((item, idx) => {
-                const groupX = 56 + idx * 46;
-                const h1 = (item.disbursed / 250) * 165;
-                const h2 = (item.pending / 250) * 165;
-                return (
-                  <g
-                    key={item.month}
-                    style={{ cursor: "pointer" }}
-                    onMouseEnter={() => setHoverBar(idx)}
-                  >
-                    <rect
-                      x={groupX - 8}
-                      y={18}
-                      width="46"
-                      height="196"
-                      fill="transparent"
-                    />
-                    <rect
-                      x={groupX}
-                      y={190 - h1}
-                      width="13"
-                      height={h1}
-                      rx="3"
-                      fill="#5B2CE6"
-                      opacity={hoverBar === null || hoverBar === idx ? 1 : 0.55}
-                      style={{ transition: "opacity 0.2s ease" }}
-                    />
-                    <rect
-                      x={groupX + 16}
-                      y={190 - h2}
-                      width="13"
-                      height={h2}
-                      rx="3"
-                      fill="#F1B44C"
-                      opacity={hoverBar === null || hoverBar === idx ? 1 : 0.55}
-                      style={{ transition: "opacity 0.2s ease" }}
-                    />
-                    <text
-                      x={groupX + 14}
-                      y="208"
-                      textAnchor="middle"
-                      fontSize="10.5"
-                      fill="#64748B"
-                    >
-                      {item.month}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
-
-            <div className="chart-legend">
-              <span className="chart-legend-item">
-                <span
-                  className="legend-dot"
-                  style={{ background: "#5B2CE6" }}
-                />
-                <span>Disbursed / Received</span>
-              </span>
-              <span className="chart-legend-item">
-                <span
-                  className="legend-dot"
-                  style={{ background: "#F1B44C" }}
-                />
-                <span>Pending</span>
-              </span>
+          {payrollQ.isLoading ? (
+            <Loading />
+          ) : deptSalaries.length === 0 ? (
+            <div className="muted small" style={{ padding: "48px 12px", textAlign: "center" }}>
+              No salary or pay run data yet.
             </div>
-          </div>
+          ) : (
+            <div className="bar-chart-wrap">
+              <svg
+                viewBox="0 0 540 230"
+                className="bar-svg"
+                role="img"
+                aria-label="Total salary by department bar chart"
+                onMouseLeave={() => setHoverBar(null)}
+              >
+                {chartTicks.map((tick) => {
+                  const y = 190 - (tick / chartCeiling) * 165;
+                  return (
+                    <g key={tick}>
+                      <line
+                        x1="56"
+                        y1={y}
+                        x2="525"
+                        y2={y}
+                        stroke="#E2E8F0"
+                        strokeDasharray={tick === 0 ? undefined : "3 3"}
+                      />
+                      <text
+                        x="48"
+                        y={y + 4}
+                        textAnchor="end"
+                        fontSize="10"
+                        fill="#64748B"
+                      >
+                        {tick === 0 ? "0" : compactBdt(tick)}
+                      </text>
+                    </g>
+                  );
+                })}
+                {deptSalaries.map((item, idx) => {
+                  const slotW = (525 - 64) / Math.max(deptSalaries.length, 1);
+                  const barW = Math.min(18, Math.max(10, (slotW - 14) / 2));
+                  const center = 64 + idx * slotW + slotW / 2;
+                  const h1 = (item.disbursed / chartCeiling) * 165;
+                  const h2 = (item.pending / chartCeiling) * 165;
+                  return (
+                    <g
+                      key={item.department}
+                      style={{ cursor: "pointer" }}
+                      onMouseEnter={() => setHoverBar(idx)}
+                    >
+                      <rect
+                        x={64 + idx * slotW}
+                        y={18}
+                        width={slotW}
+                        height="196"
+                        fill="transparent"
+                      />
+                      <rect
+                        x={center - barW - 2}
+                        y={190 - h1}
+                        width={barW}
+                        height={h1}
+                        rx="3"
+                        fill="#5B2CE6"
+                        opacity={hoverBar === null || hoverBar === idx ? 1 : 0.55}
+                        style={{ transition: "opacity 0.2s ease" }}
+                      />
+                      <rect
+                        x={center + 2}
+                        y={190 - h2}
+                        width={barW}
+                        height={h2}
+                        rx="3"
+                        fill="#F1B44C"
+                        opacity={hoverBar === null || hoverBar === idx ? 1 : 0.55}
+                        style={{ transition: "opacity 0.2s ease" }}
+                      />
+                      <text
+                        x={center}
+                        y="208"
+                        textAnchor="middle"
+                        fontSize="10"
+                        fill="#64748B"
+                      >
+                        {shortDeptLabel(item.department, deptSalaries.length > 5 ? 9 : 13)}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+
+              <div className="chart-legend">
+                <span className="chart-legend-item">
+                  <span
+                    className="legend-dot"
+                    style={{ background: "#5B2CE6" }}
+                  />
+                  <span>Disbursed / Paid</span>
+                </span>
+                <span className="chart-legend-item">
+                  <span
+                    className="legend-dot"
+                    style={{ background: "#F1B44C" }}
+                  />
+                  <span>Pending / Committed</span>
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
@@ -677,59 +755,80 @@ function AdminDashboard() {
         className="bottom-activity-grid"
         aria-label="Salary, recent activity and alerts"
       >
-        {/* Card 1: Salary by Unit */}
+        {/* Card 1: Salary by Department */}
         <div className="card card-pad">
           <div className="emp-section-head">
-            <h2 className="chart-title">Salary by Unit</h2>
-            <Link className="btn sm" to="/organisation">
-              Units
+            <h2 className="chart-title">Salary by Department</h2>
+            <Link className="btn sm" to="/payroll">
+              Payroll
             </Link>
           </div>
-          <div className="unit-salary-list">
-            {UNIT_SALARY_ROWS.map((row) => (
-              <div key={row.unit} className="unit-salary-item">
-                <div className="unit-salary-top">
-                  <span>{row.unit}</span>
-                  <strong className="mono">{row.amount}</strong>
+          {payrollQ.isLoading ? (
+            <Loading />
+          ) : deptSalaries.length === 0 ? (
+            <div className="muted small" style={{ padding: "16px 0" }}>
+              No department salary data yet.
+            </div>
+          ) : (
+            <div className="unit-salary-list">
+              {deptSalaries.slice(0, 6).map((row, idx) => (
+                <div key={row.department} className="unit-salary-item">
+                  <div className="unit-salary-top">
+                    <span>{row.department}</span>
+                    <strong className="mono" title={bdt(row.amount)}>
+                      {compactBdt(row.amount)}
+                    </strong>
+                  </div>
+                  <div className="unit-salary-track" aria-hidden="true">
+                    <div
+                      className="unit-salary-fill"
+                      style={{
+                        width: `${maxDeptSalary > 0 ? Math.max(4, Math.round((row.amount / maxDeptSalary) * 100)) : 0}%`,
+                        background: CHART_PALETTE[idx % CHART_PALETTE.length],
+                      }}
+                    />
+                  </div>
                 </div>
-                <div className="unit-salary-track" aria-hidden="true">
-                  <div
-                    className="unit-salary-fill"
-                    style={{ width: `${row.pct}%`, background: row.color }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Card 2: Recent Activities */}
         <div className="card card-pad">
           <div className="emp-section-head">
             <h2 className="chart-title">Recent Activities</h2>
-            <Link className="btn sm" to="/leave-attendance">
+            <Link className="btn sm" to="/employees">
               View all
             </Link>
           </div>
-          <div className="activity-feed">
-            {DEFAULT_ACTIVITIES.map((act) => (
-              <div key={act.id} className="activity-row">
-                <span
-                  className="activity-avatar mono"
-                  style={{ background: act.color }}
-                >
-                  {initials(act.name)}
-                </span>
-                <div className="activity-copy">
-                  <div>
-                    <strong>{act.name}</strong>{" "}
-                    <span className="muted">{act.action}</span>
+          {auditQ.isLoading ? (
+            <Loading />
+          ) : recentActivities.length === 0 ? (
+            <div className="muted small" style={{ padding: "16px 0" }}>
+              No recent activity recorded yet.
+            </div>
+          ) : (
+            <div className="activity-feed">
+              {recentActivities.map((act) => (
+                <div key={act.id} className="activity-row">
+                  <span
+                    className="activity-avatar mono"
+                    style={{ background: act.color }}
+                  >
+                    {initials(act.name)}
+                  </span>
+                  <div className="activity-copy">
+                    <div>
+                      <strong>{act.name}</strong>{" "}
+                      <span className="muted">{act.action}</span>
+                    </div>
+                    <div className="muted small">{act.time}</div>
                   </div>
-                  <div className="muted small">{act.time}</div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Card 3: Upcoming Leave & Probation Alerts */}

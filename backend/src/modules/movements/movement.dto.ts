@@ -100,17 +100,23 @@ export class MovementEntryInputDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsBoolean()
+  isFixedConveyance?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
   @Transform(emptyToUndefined)
   @IsString()
   @Length(1, 500)
   deviationNote?: string;
 
-  @ApiProperty({ minimum: 0 })
+  @ApiPropertyOptional({ minimum: 0 })
+  @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(500000)
-  amount: number;
+  amount?: number;
 
   @ApiPropertyOptional()
   @IsOptional()

@@ -13,6 +13,8 @@ export const LABELS: Record<string, string> = {
   male: 'Male',
   female: 'Female',
   other: 'Other',
+  single: 'Single',
+  married: 'Married',
   own: 'Own record',
   team: 'Own team',
   department: 'Own department',
@@ -46,6 +48,11 @@ Object.assign(LABELS, {
   annual_upfront: 'Annual Upfront', monthly: 'Monthly Accrual',
   first_half: 'First Half', second_half: 'Second Half',
   weekday: 'Weekday',
+  // payroll
+  draft: 'Draft', under_review: 'Under Review', paid: 'Paid', locked: 'Locked',
+  bank_transfer: 'Bank Transfer', cash: 'Cash', cheque: 'Cheque', mobile_banking: 'Mobile Banking',
+  earning: 'Earning', deduction: 'Deduction', fixed: 'Fixed', percentage: 'Percentage',
+  final_settlement: 'Final Settlement',
 });
 export const label = (v: string | null | undefined) => (v ? (LABELS[v] ?? v) : '—');
 
@@ -70,6 +77,9 @@ export const FIELD_LABELS: Record<string, string> = {
   dateOfBirth: 'Date of birth',
   gender: 'Gender',
   bloodGroup: 'Blood group',
+  religion: 'Religion',
+  maritalStatus: 'Marital status',
+  spouseName: 'Spouse name',
   personalEmail: 'Personal email',
   workEmail: 'Work email',
   phone: 'Phone',
@@ -101,6 +111,38 @@ export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', '
 export const monthLabel = (m: string) => `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
 export const thisMonth = () => new Date().toISOString().slice(0, 7);
 export const num = (v: number | string | null | undefined, unit?: string) => (v === null || v === undefined ? '—' : `${v}${unit === '%' ? '%' : ''}`);
+
+/** Formats a numeric value in Bangladeshi Taka (৳). */
+export const bdt = (v: number | string | null | undefined) => {
+  const n = Number(v ?? 0);
+  if (!Number.isFinite(n)) return '৳0.00';
+  return `৳${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+const W_ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+const W_TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+const below1000 = (n: number): string => {
+  if (n === 0) return '';
+  if (n < 20) return W_ONES[n];
+  if (n < 100) return `${W_TENS[Math.floor(n / 10)]}${n % 10 ? `-${W_ONES[n % 10]}` : ''}`;
+  return `${W_ONES[Math.floor(n / 100)]} Hundred${n % 100 ? ` ${below1000(n % 100)}` : ''}`;
+};
+
+/** Bangladeshi Lac/Crore/Thousand amount in words matching SPL Excel sheets. */
+export function takaInWords(amount: number): string {
+  const whole = Math.round(Math.abs(Number(amount) || 0));
+  if (whole === 0) return 'Zero Taka Only.';
+  const parts: string[] = [];
+  const crore = Math.floor(whole / 10_000_000);
+  const lac = Math.floor((whole % 10_000_000) / 100_000);
+  const thousand = Math.floor((whole % 100_000) / 1000);
+  const rest = whole % 1000;
+  if (crore) parts.push(`${below1000(crore)} Crore`);
+  if (lac) parts.push(`${below1000(lac)} Lac`);
+  if (thousand) parts.push(`${below1000(thousand)} Thousand`);
+  if (rest) parts.push(below1000(rest));
+  return `${amount < 0 ? 'Minus ' : ''}${parts.join(' ')} Taka Only.`;
+}
 
 /** Returns up to two uppercase initials for an employee avatar. */
 export function initials(firstName: string, lastName?: string | null): string {

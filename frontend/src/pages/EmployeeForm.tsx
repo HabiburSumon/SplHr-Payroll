@@ -9,16 +9,20 @@ import type { EmployeeDetail } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { Alert, Field, Loading, PageHeader } from '../components/ui';
 import { fullName, label } from '../lib/format';
-import { useBusinesses, useDepartments, useDesignations, useEmployeeOptions, useGrades } from '../lib/hooks';
+import { useBusinesses, useDepartments, useDesignations, useEmployeeOptions } from '../lib/hooks';
 
 const optional = z.string().trim().optional();
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a valid date').or(z.literal(''));
+const money = z.string().trim().regex(/^\d+(\.\d{1,2})?$/, 'Enter a valid amount').or(z.literal('')).optional();
 const schema = z.object({
   firstName: z.string().trim().min(1, 'First name is required').max(100),
   lastName: optional,
   dateOfBirth: date.optional(),
   gender: z.enum(['male', 'female', 'other', '']).optional(),
   bloodGroup: optional,
+  religion: z.string().trim().max(50, 'Religion is too long').optional(),
+  maritalStatus: z.enum(['single', 'married', '']).optional(),
+  spouseName: z.string().trim().max(150, 'Spouse name is too long').optional(),
   personalEmail: z.string().trim().email('Enter a valid email').or(z.literal('')).optional(),
   workEmail: z.string().trim().email('Enter a valid email').or(z.literal('')).optional(),
   phone: z.string().trim().regex(/^\+?[0-9][0-9\s-]{6,19}$/, 'Enter a valid phone number').or(z.literal('')).optional(),
@@ -33,6 +37,12 @@ const schema = z.object({
   bankBranch: optional,
   bankAccountName: optional,
   bankAccountNumber: z.string().trim().regex(/^[0-9A-Za-z-]{6,34}$/, 'Account number looks invalid').or(z.literal('')).optional(),
+  routingBranchCode: z.string().trim().regex(/^\d{9}$/, 'Routing code must be 9 digits').or(z.literal('')).optional(),
+  pfEnabled: z.boolean().optional(),
+  defaultSalary: money,
+  defaultCashAmount: money,
+  defaultIncomeTax: money,
+  projectLocation: optional,
   employmentType: z.enum(['permanent', 'probation', 'contractual', 'part_time', 'intern']),
   status: z.enum(['active', 'on_notice', 'separated', 'inactive']),
   joiningDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Joining date is required'),
@@ -40,16 +50,28 @@ const schema = z.object({
   confirmationDate: date.optional(),
   workLocation: optional,
   businessId: optional,
-  unitId: optional,
   departmentId: optional,
   designationId: optional,
-  gradeId: optional,
   managerId: optional,
 });
 type FormValues = z.infer<typeof schema>;
 
 const BLOOD = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+const RELIGIONS = ['Islam', 'Hinduism', 'Christianity', 'Buddhism', 'Other'];
 const SECRET_KEYS = ['nid', 'bankAccountNumber'] as const;
+const NUM_KEYS = ['defaultSalary', 'defaultCashAmount', 'defaultIncomeTax'] as const;
+
+/** Mirrors backend `probationEnd(joiningDate, 6)`: adds 6 calendar months (clamped to month end) minus 1 day. */
+function computeProbationEnd(joiningDate: string, months = 6): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(joiningDate)) return '';
+  const [y, m, d] = joiningDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, 1));
+  dt.setUTCMonth(dt.getUTCMonth() + months);
+  const lastDay = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
+  dt.setUTCDate(Math.min(d, lastDay));
+  dt.setUTCDate(dt.getUTCDate() - 1);
+  return dt.toISOString().slice(0, 10);
+}
 
 /** Create: omit empty values. Edit: send null for cleared values so they actually clear. */
 function toPayload(values: FormValues, mode: 'create' | 'edit', dirty: Record<string, unknown>, canSecrets: boolean) {
@@ -57,6 +79,14 @@ function toPayload(values: FormValues, mode: 'create' | 'edit', dirty: Record<st
   for (const [k, v] of Object.entries(values)) {
     if (mode === 'edit' && !dirty[k]) continue;
     if ((SECRET_KEYS as readonly string[]).includes(k) && !canSecrets && mode === 'edit') continue;
+    if ((NUM_KEYS as readonly string[]).includes(k)) {
+      out[k] = v === '' || v === undefined ? (mode === 'edit' ? 0 : undefined) : Number(v);
+      continue;
+    }
+    if (k === 'spouseName' && values.maritalStatus !== 'married') {
+      out[k] = mode === 'edit' ? null : undefined;
+      continue;
+    }
     out[k] = v === '' || v === undefined ? (mode === 'edit' ? null : undefined) : v;
   }
   return out;
@@ -78,16 +108,20 @@ export default function EmployeeForm() {
   });
   const departments = useDepartments();
   const businesses = useBusinesses(can('org:read'));
-  const grades = useGrades();
   const people = useEmployeeOptions();
 
   const { register, handleSubmit, reset, watch, setValue, formState: { errors, dirtyFields, isSubmitting } } = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: { employmentType: 'permanent', status: 'active', joiningDate: new Date().toISOString().slice(0, 10) },
+    defaultValues: (() => {
+      const jd = new Date().toISOString().slice(0, 10);
+      return { employmentType: 'probation', status: 'active', joiningDate: jd, probationEndDate: computeProbationEnd(jd, 6) };
+    })(),
   });
+  const joiningDate = watch('joiningDate');
+  const probEndVal = watch('probationEndDate');
+  const empTypeVal = watch('employmentType');
+  const maritalStatusVal = watch('maritalStatus');
   const deptId = watch('departmentId');
-  const bizId = watch('businessId');
-  const units = businesses.data?.find((b) => b.id === bizId)?.units.filter((u) => u.isActive) ?? [];
   const designations = useDesignations(deptId || undefined);
 
   useEffect(() => {
@@ -95,16 +129,23 @@ export default function EmployeeForm() {
     if (!e) return;
     reset({
       firstName: e.firstName, lastName: e.lastName ?? '', dateOfBirth: e.dateOfBirth ?? '', gender: e.gender ?? '', bloodGroup: e.bloodGroup ?? '',
+      religion: e.religion ?? '', maritalStatus: e.maritalStatus ?? '', spouseName: e.spouseName ?? '',
       personalEmail: e.personalEmail ?? '', workEmail: e.workEmail ?? '', phone: e.phone ?? '',
       emergencyContactName: e.emergencyContactName ?? '', emergencyContactPhone: e.emergencyContactPhone ?? '', emergencyContactRelation: e.emergencyContactRelation ?? '',
       presentAddress: e.presentAddress ?? '', permanentAddress: e.permanentAddress ?? '',
       nid: canSecrets ? (e.nid ?? '') : '', tin: e.tin ?? '',
       bankName: e.bankName ?? '', bankBranch: e.bankBranch ?? '', bankAccountName: e.bankAccountName ?? '',
       bankAccountNumber: canSecrets ? (e.bankAccountNumber ?? '') : '',
+      routingBranchCode: e.routingBranchCode ?? '',
+      pfEnabled: !!e.pfEnabled,
+      defaultSalary: e.defaultSalary ? String(e.defaultSalary) : '',
+      defaultCashAmount: e.defaultCashAmount ? String(e.defaultCashAmount) : '',
+      defaultIncomeTax: e.defaultIncomeTax ? String(e.defaultIncomeTax) : '',
+      projectLocation: e.projectLocation ?? '',
       employmentType: e.employmentType, status: e.status, joiningDate: e.joiningDate,
       probationEndDate: e.probationEndDate ?? '', confirmationDate: e.confirmationDate ?? '', workLocation: e.workLocation ?? '',
-      businessId: e.businessId ?? '', unitId: e.unitId ?? '',
-      departmentId: e.departmentId ?? '', designationId: e.designationId ?? '', gradeId: e.gradeId ?? '', managerId: e.managerId ?? '',
+      businessId: e.businessId ?? '',
+      departmentId: e.departmentId ?? '', designationId: e.designationId ?? '', managerId: e.managerId ?? '',
     });
   }, [existing.data, reset, canSecrets]);
 
@@ -151,6 +192,33 @@ export default function EmployeeForm() {
           <Field label="Blood group" htmlFor="bloodGroup">
             <select {...inp('bloodGroup')}><option value="">—</option>{BLOOD.map((b) => <option key={b}>{b}</option>)}</select>
           </Field>
+          <Field label="Religion" htmlFor="religion" error={err('religion')}>
+            <input {...inp('religion')} list="religion-options" placeholder="e.g. Islam, Hinduism" />
+            <datalist id="religion-options">
+              {RELIGIONS.map((r) => <option key={r} value={r} />)}
+            </datalist>
+          </Field>
+          <Field label="Marital status" htmlFor="maritalStatus" error={err('maritalStatus')}>
+            <select
+              {...register('maritalStatus', {
+                onChange: (ev) => {
+                  if (ev.target.value !== 'married') {
+                    setValue('spouseName', '', { shouldDirty: true, shouldValidate: true });
+                  }
+                },
+              })}
+              id="maritalStatus"
+            >
+              <option value="">—</option>
+              <option value="single">Single</option>
+              <option value="married">Married</option>
+            </select>
+          </Field>
+          {maritalStatusVal === 'married' && (
+            <Field label="Spouse name (optional)" htmlFor="spouseName" error={err('spouseName')}>
+              <input {...inp('spouseName')} placeholder="Enter spouse full name" />
+            </Field>
+          )}
           <Field label="National ID (NID)" htmlFor="nid" error={err('nid')} hint={mode === 'edit' && !canSecrets ? 'Hidden. You can replace it but not read it.' : 'Stored encrypted. 10, 13 or 17 digits.'}>
             <input {...inp('nid', 'text', { autoComplete: 'off', inputMode: 'numeric' })} />
           </Field>
@@ -182,19 +250,40 @@ export default function EmployeeForm() {
           <Field label="Status" htmlFor="status">
             <select {...inp('status')}>{['active', 'on_notice', 'separated', 'inactive'].map((t) => <option key={t} value={t}>{label(t)}</option>)}</select>
           </Field>
-          <Field label="Joining date *" htmlFor="joiningDate" error={err('joiningDate')}><input {...inp('joiningDate', 'date')} /></Field>
+          <Field label="Joining date *" htmlFor="joiningDate" error={err('joiningDate')}>
+            <input
+              {...register('joiningDate', {
+                onChange: (ev) => {
+                  const val = ev.target.value as string;
+                  const nextEnd = computeProbationEnd(val, 6);
+                  if (nextEnd) setValue('probationEndDate', nextEnd, { shouldDirty: true, shouldValidate: true });
+                },
+              })}
+              id="joiningDate"
+              type="date"
+              aria-invalid={!!errors.joiningDate}
+            />
+          </Field>
           <Field label="Work location" htmlFor="workLocation"><input {...inp('workLocation')} /></Field>
-          <Field label="Probation ends" htmlFor="probationEndDate" error={err('probationEndDate')}><input {...inp('probationEndDate', 'date')} /></Field>
+          <Field
+            label="Probation ends"
+            htmlFor="probationEndDate"
+            error={err('probationEndDate')}
+            hint={
+              probEndVal && empTypeVal === 'probation' && probEndVal <= new Date().toISOString().slice(0, 10)
+                ? '6 months completed — will auto-confirm as Permanent on save.'
+                : joiningDate
+                  ? 'Auto-set to 6 months after joining date.'
+                  : undefined
+            }
+          >
+            <input {...inp('probationEndDate', 'date')} />
+          </Field>
           <Field label="Confirmation date" htmlFor="confirmationDate" error={err('confirmationDate')}><input {...inp('confirmationDate', 'date')} /></Field>
           {businesses.data && (
-            <>
-              <Field label="Business" htmlFor="businessId" hint={mode === 'create' ? 'Sets the employee ID prefix, e.g. STBL-001.' : 'The employee ID does not change if the business changes.'}>
-                <select {...register('businessId', { onChange: () => setValue('unitId', '', { shouldDirty: true }) })} id="businessId"><option value="">—</option>{businesses.data.filter((b) => b.isActive).map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}</select>
-              </Field>
-              <Field label="Unit" htmlFor="unitId">
-                <select {...inp('unitId')} disabled={!bizId}><option value="">—</option>{units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
-              </Field>
-            </>
+            <Field label="Business" htmlFor="businessId" hint={mode === 'create' ? 'Sets the employee ID prefix, e.g. SPL-001.' : 'The employee ID does not change if the business changes.'}>
+              <select {...register('businessId')} id="businessId"><option value="">—</option>{businesses.data.filter((b) => b.isActive).map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}</select>
+            </Field>
           )}
           <Field label="Department" htmlFor="departmentId">
             <select {...register('departmentId', { onChange: () => setValue('designationId', '', { shouldDirty: true }) })} id="departmentId">
@@ -204,9 +293,6 @@ export default function EmployeeForm() {
           <Field label="Designation" htmlFor="designationId" hint="Only designations for the chosen department are listed.">
             <select {...inp('designationId')}><option value="">—</option>{designations.data?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
           </Field>
-          <Field label="Grade" htmlFor="gradeId" hint="Defaults from the designation if left empty.">
-            <select {...inp('gradeId')}><option value="">—</option>{grades.data?.map((g) => <option key={g.id} value={g.id}>{g.name} ({g.code})</option>)}</select>
-          </Field>
           <Field label="Reports to" htmlFor="managerId">
             <select {...inp('managerId')}><option value="">—</option>{managers.map((m) => <option key={m.id} value={m.id}>{fullName(m)} ({m.employeeNo})</option>)}</select>
           </Field>
@@ -214,7 +300,7 @@ export default function EmployeeForm() {
       </fieldset>
 
       <fieldset>
-        <legend>Bank</legend>
+        <legend>Bank &amp; Payroll Defaults (BEFTN / Auto-Calc)</legend>
         <div className="form-grid">
           <Field label="Bank" htmlFor="bankName"><input {...inp('bankName')} /></Field>
           <Field label="Branch" htmlFor="bankBranch"><input {...inp('bankBranch')} /></Field>
@@ -222,6 +308,27 @@ export default function EmployeeForm() {
           <Field label="Account number" htmlFor="bankAccountNumber" error={err('bankAccountNumber')} hint="Stored encrypted.">
             <input {...inp('bankAccountNumber', 'text', { autoComplete: 'off' })} />
           </Field>
+          <Field label="BEFTN Routing Branch Code (9 digits)" htmlFor="routingBranchCode" error={err('routingBranchCode')}>
+            <input {...inp('routingBranchCode', 'text', { maxLength: 9, inputMode: 'numeric', placeholder: 'e.g. 090261234' })} />
+          </Field>
+          <Field label="Project Location (Payroll Sheet)" htmlFor="projectLocation" hint="e.g. Head Office/Overhead, Mirpur-10 Project">
+            <input {...inp('projectLocation')} />
+          </Field>
+          <Field label="Default Salary (BDT)" htmlFor="defaultSalary">
+            <input {...inp('defaultSalary', 'number', { min: 0, step: '0.01' })} />
+          </Field>
+          <Field label="Default Cash Split (BDT)" htmlFor="defaultCashAmount">
+            <input {...inp('defaultCashAmount', 'number', { min: 0, step: '0.01' })} />
+          </Field>
+          <Field label="Default Income Tax / AIT (BDT)" htmlFor="defaultIncomeTax">
+            <input {...inp('defaultIncomeTax', 'number', { min: 0, step: '0.01' })} />
+          </Field>
+          <div className="field" style={{ justifyContent: 'flex-end' }}>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontWeight: 500 }}>
+              <input type="checkbox" {...register('pfEnabled')} style={{ width: 'auto' }} />
+              Provident Fund (PF) Enabled (auto 7% + company match)
+            </label>
+          </div>
         </div>
       </fieldset>
     </form>

@@ -228,7 +228,7 @@ describe('Dashboard', () => {
     expect(screen.getByText('CC-101')).toBeInTheDocument();
     expect(screen.getByText('Recent updates for you')).toBeInTheDocument();
     expect(screen.getByText('Profile updated')).toBeInTheDocument();
-    expect(screen.getByText('1 new')).toBeInTheDocument();
+    expect(screen.queryByText('Self-service & directory')).toBeNull();
     expect(screen.getByRole('region', { name: 'My yearly leave' })).toBeInTheDocument();
     expect(screen.getByText('30 days')).toBeInTheDocument();
     expect(screen.getByText('7 days')).toBeInTheDocument();
@@ -425,10 +425,9 @@ describe('Dashboard', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Nadia Islam' })).toBeInTheDocument();
       expect(screen.getByText('14 / 24 hrs')).toBeInTheDocument();
-      expect(screen.getByText('Headcount by department')).toBeInTheDocument();
     });
-    expect(screen.getByText('Organisation overview')).toBeInTheDocument();
-    expect(screen.getByText('On notice period')).toBeInTheDocument();
+    expect(screen.queryByText('Organisation overview')).toBeNull();
+    expect(screen.queryByText('Self-service & directory')).toBeNull();
     expect(getSpy).toHaveBeenCalledWith(
       '/training/employee-summary',
       expect.objectContaining({ params: expect.objectContaining({ search: 'STBL-010' }) }),
@@ -447,6 +446,35 @@ describe('Dashboard', () => {
           ],
         } as never;
       }
+      if (url === '/leave-attendance/leave-requests') {
+        return { data: { data: [], meta: { page: 1, limit: 1, total: 4, totalPages: 4 } } } as never;
+      }
+      if (url === '/payroll/overview') {
+        return {
+          data: {
+            monthlyCommittedGross: 450000,
+            monthlyCommittedNet: 420000,
+            payrollTotal: 420000,
+            latestRunMonth: '2026-12',
+            pendingRuns: 1,
+            latestRun: { month: '2026-12', totalNet: 420000, status: 'draft' },
+            departmentSalaries: [
+              { department: 'Head Office', amount: 250000, disbursed: 150000, pending: 100000, employeeCount: 10 },
+              { department: 'Mirpur Project', amount: 170000, disbursed: 170000, pending: 0, employeeCount: 8 },
+            ],
+          },
+        } as never;
+      }
+      if (url === '/audit-logs') {
+        return {
+          data: {
+            data: [
+              { id: 'log-1', actorEmail: 'nadia@smart.example', action: 'leave_request.approved', entity: 'leave_request', createdAt: new Date().toISOString() },
+            ],
+            meta: { page: 1, limit: 12, total: 1, totalPages: 1 },
+          },
+        } as never;
+      }
       throw new Error(`Unexpected GET ${url}`);
     });
 
@@ -454,17 +482,24 @@ describe('Dashboard', () => {
       ...EMPLOYEE_USER,
       employeeId: null,
       roles: ['Super Admin'],
+      permissions: [...EMPLOYEE_USER.permissions, 'payroll:read', 'audit:read'],
       scope: 'all',
     });
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Welcome Admin' })).toBeInTheDocument();
+      expect(screen.getByText('৳4.2L')).toBeInTheDocument();
+      expect(screen.getByText('Approved leave (2/2)')).toBeInTheDocument();
     });
+    expect(screen.getByText('৳')).toBeInTheDocument();
+    expect(screen.getAllByText('Head Office').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Mirpur Project').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('TOTAL EMPLOYEES BY DEPARTMENT')).toBeInTheDocument();
-    expect(screen.getByText('TOTAL SALARY BY UNIT')).toBeInTheDocument();
-    expect(screen.getByText('Salary by Unit')).toBeInTheDocument();
+    expect(screen.getByText('TOTAL SALARY BY DEPARTMENT')).toBeInTheDocument();
+    expect(screen.getByText('Salary by Department')).toBeInTheDocument();
     expect(screen.getByText('Recent Activities')).toBeInTheDocument();
     expect(screen.getByText('Upcoming Leave & Probation Alerts')).toBeInTheDocument();
+    expect(screen.queryByText('On Probation')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Employee Dashboard' })).toBeNull();
     expect(screen.queryByLabelText('Employee overview')).toBeNull();
   });

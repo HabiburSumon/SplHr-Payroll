@@ -122,6 +122,9 @@ export class MovementEntry {
   @Column({ name: 'office_vehicle_used', type: 'boolean', default: false })
   officeVehicleUsed: boolean;
 
+  @Column({ name: 'is_fixed_conveyance', type: 'boolean', default: false })
+  isFixedConveyance: boolean;
+
   @Column({ name: 'deviation_note', type: 'varchar', length: 500, nullable: true })
   deviationNote: string | null;
 

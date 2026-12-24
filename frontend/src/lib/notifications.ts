@@ -13,6 +13,7 @@ export const CATEGORY_LABELS: Record<NotificationCategory, string> = {
   recruitment: 'Recruitment',
   leave: 'Leave',
   attendance: 'Attendance',
+  payroll: 'Payroll',
 };
 
 export const CATEGORY_TONE: Record<NotificationCategory, 'green' | 'amber' | 'red' | 'teal' | undefined> = {
@@ -25,6 +26,7 @@ export const CATEGORY_TONE: Record<NotificationCategory, 'green' | 'amber' | 're
   recruitment: 'teal',
   leave: 'amber',
   attendance: 'teal',
+  payroll: 'green',
 };
 
 export function useUnreadNotifications() {

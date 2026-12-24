@@ -13,15 +13,17 @@ export default function LeaveAttendance() {
   const { user, can } = useAuth();
   const hasEmployee = !!user?.employeeId;
 
-  const canReadLeave = can('leave:read');
+  const isAdmin =
+    !!user?.roles?.some((r) => /^(super\s*admin|admin)$/i.test(r.trim())) || can('role:write');
+  const canReadLeave = can('leave:read') || can('leave:approve') || isAdmin;
   const canWriteLeave = can('leave:write');
-  const canApproveLeave = can('leave:approve');
+  const canApproveLeave = can('leave:approve') || isAdmin;
   const canReadAtt = can('attendance:read');
   const canWriteAtt = can('attendance:write');
   const canApproveAtt = can('attendance:approve');
   const canExportAtt = can('attendance:export') || can('leave:export') || hasEmployee;
-  const isOwnScope = user?.scope === 'own' && !can('attendance:export') && !can('leave:export');
-  const isManagerOrHr = user?.scope !== 'own' || canApproveLeave || canApproveAtt || canWriteAtt || canWriteLeave;
+  const isOwnScope = user?.scope === 'own' && !can('attendance:export') && !can('leave:export') && !canApproveLeave;
+  const isManagerOrHr = user?.scope !== 'own' || canApproveLeave || canApproveAtt || canWriteAtt || canWriteLeave || isAdmin;
 
   const tabs: { id: TabId; label: string }[] = [
     ...(hasEmployee || canReadAtt || canWriteAtt || canApproveAtt ? [{ id: 'attendance' as const, label: 'Attendance' }] : []),
@@ -62,6 +64,8 @@ export default function LeaveAttendance() {
           isManagerOrHr={isManagerOrHr}
           canApproveLeave={canApproveLeave}
           canWriteLeave={canWriteLeave}
+          isAdmin={isAdmin}
+          currentUserId={user?.id ?? ''}
         />
       )}
 

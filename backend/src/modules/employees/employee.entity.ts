@@ -10,7 +10,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { EmployeeStatus, EmploymentType, Gender } from '../../common/enums';
+import { EmployeeStatus, EmploymentType, Gender, MaritalStatus } from '../../common/enums';
 import { Department } from '../departments/department.entity';
 import { Designation } from '../designations/designation.entity';
 import { Grade } from '../designations/grade.entity';
@@ -45,6 +45,15 @@ export class Employee {
   @Column({ type: 'varchar', length: 5, nullable: true })
   bloodGroup: string | null;
 
+  @Column({ type: 'varchar', length: 50, nullable: true })
+  religion: string | null;
+
+  @Column({ name: 'marital_status', type: 'varchar', length: 20, nullable: true })
+  maritalStatus: MaritalStatus | null;
+
+  @Column({ name: 'spouse_name', type: 'varchar', length: 150, nullable: true })
+  spouseName: string | null;
+
   /** AES-256-GCM encrypted. Plaintext is never stored. */
   @Column({ type: 'text', nullable: true, select: false })
   nidEncrypted: string | null;
@@ -63,6 +72,9 @@ export class Employee {
 
   @Column({ type: 'varchar', length: 30, nullable: true })
   phone: string | null;
+
+  @Column({ name: 'secondary_phone', type: 'varchar', length: 30, nullable: true })
+  secondaryPhone: string | null;
 
   @Column({ type: 'varchar', length: 150, nullable: true })
   emergencyContactName: string | null;
@@ -92,8 +104,26 @@ export class Employee {
   @Column({ type: 'varchar', length: 150, nullable: true })
   bankAccountName: string | null;
 
-  @Column({ type: 'text', nullable: true, select: false })
+  @Column({ name: 'bank_account_number_encrypted', type: 'text', nullable: true, select: false })
   bankAccountNumberEncrypted: string | null;
+
+  @Column({ name: 'routing_branch_code', type: 'varchar', length: 9, nullable: true })
+  routingBranchCode: string | null;
+
+  @Column({ name: 'pf_enabled', type: 'boolean', default: false })
+  pfEnabled: boolean;
+
+  @Column({ name: 'default_salary', type: 'numeric', precision: 14, scale: 2, default: 0, transformer: { to: (v: number) => v ?? 0, from: (v: string | number) => Number(v ?? 0) } })
+  defaultSalary: number;
+
+  @Column({ name: 'default_cash_amount', type: 'numeric', precision: 14, scale: 2, default: 0, transformer: { to: (v: number) => v ?? 0, from: (v: string | number) => Number(v ?? 0) } })
+  defaultCashAmount: number;
+
+  @Column({ name: 'default_income_tax', type: 'numeric', precision: 12, scale: 2, default: 0, transformer: { to: (v: number) => v ?? 0, from: (v: string | number) => Number(v ?? 0) } })
+  defaultIncomeTax: number;
+
+  @Column({ name: 'project_location', type: 'varchar', length: 150, nullable: true })
+  projectLocation: string | null;
 
   @Column({ type: 'varchar', length: 20 })
   employmentType: EmploymentType;

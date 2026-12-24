@@ -2,8 +2,8 @@ import { QueryClient, useMutation } from '@tanstack/react-query';
 import { FormEvent, useState } from 'react';
 import { api, errorMessage } from '../../api/client';
 import type { ApprovalStatus, AttendanceStatus, EmployeeRow, LeaveBalance, LeaveRequest, LeaveStatus, LeaveType, LeaveTypeConfig } from '../../api/types';
-import { Field, Modal, Alert } from '../../components/ui';
-import { fullName, label } from '../../lib/format';
+import { Badge, Field, Modal, Alert } from '../../components/ui';
+import { formatDate, fullName, label } from '../../lib/format';
 
 export const LEAVE_STATUS_TONE: Record<LeaveStatus, 'amber' | 'green' | 'red' | undefined> = {
   pending: 'amber',
@@ -75,7 +75,7 @@ export function LeaveRequestModal({
   const [qc] = useState(() => undefined as unknown as QueryClient);
   void qc;
   const [employeeId, setEmployeeId] = useState(initial?.employeeId ?? '');
-  const [type, setType] = useState<LeaveType>(initial?.type ?? 'annual');
+  const [type, setType] = useState<LeaveType>(initial?.type ?? LEAVE_TYPES[0]);
   const [fromDate, setFromDate] = useState(initial?.fromDate ?? todayIso());
   const [toDate, setToDate] = useState(initial?.toDate ?? todayIso());
   const [isHalfDay, setIsHalfDay] = useState(initial?.isHalfDay ?? false);
@@ -266,7 +266,7 @@ function LeaveRequestModalInner(props: {
 
         <Field label="Leave Type" htmlFor="lr-type">
           <select id="lr-type" value={type} onChange={(e) => setType(e.target.value as LeaveType)}>
-            {LEAVE_TYPES.map((t) => (
+            {(!LEAVE_TYPES.includes(type) ? [type, ...LEAVE_TYPES] : LEAVE_TYPES).map((t) => (
               <option key={t} value={t}>
                 {label(t)}
               </option>
@@ -436,6 +436,231 @@ export function ReviewDecisionModal({
             placeholder={status === 'rejected' ? 'Explain why this request is rejected…' : 'Optional approval remarks…'}
           />
         </Field>
+        {mut.isError && (
+          <div className="full">
+            <Alert>{errorMessage(mut.error)}</Alert>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/** Shows crisp dual-stage leave approval progress, who approved each stage, and any day modification. */
+export function LeaveApprovalStatusCell({ r }: { r: LeaveRequest }) {
+  const isStage2 = r.status === 'pending' && !!r.l1ApprovedBy && !r.l2ApprovedBy;
+  const reqDays = r.requestedDays ?? r.days;
+  const modified = Number(r.days) !== Number(reqDays);
+
+  let tone: 'amber' | 'green' | 'red' | 'teal' | undefined = LEAVE_STATUS_TONE[r.status];
+  let badgeText = label(r.status);
+  if (r.status === 'pending') {
+    if (isStage2) {
+      tone = 'teal';
+      badgeText = 'Awaiting 2nd Approval (2/2)';
+    } else {
+      tone = 'amber';
+      badgeText = 'Awaiting 1st Approval (1/2)';
+    }
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+      <Badge tone={tone}>{badgeText}</Badge>
+      {r.l1ApprovedByName && (
+        <span className="muted small" style={{ lineHeight: 1.25 }}>
+          1st: <strong>{r.l1ApprovedByName}</strong>
+          {r.l1ApprovedDays !== null && r.l1ApprovedDays !== undefined && Number(r.l1ApprovedDays) !== Number(reqDays)
+            ? ` (${r.l1ApprovedDays}d)`
+            : ''}
+        </span>
+      )}
+      {r.l2ApprovedByName && (
+        <span className="muted small" style={{ lineHeight: 1.25 }}>
+          2nd: <strong>{r.l2ApprovedByName}</strong>
+        </span>
+      )}
+      {r.status === 'rejected' && r.rejectedByName && (
+        <span className="err small" style={{ lineHeight: 1.25 }}>
+          By: <strong>{r.rejectedByName}</strong>
+        </span>
+      )}
+      {modified && r.status !== 'rejected' && (
+        <span className="small" style={{ color: '#92400e', lineHeight: 1.2 }}>
+          Modified: {r.days} of {reqDays}d
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Dual-stage leave review modal supporting day/date modification (e.g., requested 3 days -> approve 2 days). */
+export function LeaveReviewModal({
+  request,
+  isDelegated = false,
+  onClose,
+}: {
+  request: LeaveRequest;
+  isDelegated?: boolean;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const isStage2 = !!request.l1ApprovedBy;
+  const reqDays = Number(request.requestedDays ?? request.days);
+  const [status, setStatus] = useState<'approved' | 'rejected'>('approved');
+  const [approvedFromDate, setApprovedFromDate] = useState(request.approvedFromDate ?? request.fromDate);
+  const [approvedToDate, setApprovedToDate] = useState(request.approvedToDate ?? request.toDate);
+  const [approvedDays, setApprovedDays] = useState(String(request.days));
+  const [note, setNote] = useState('');
+
+  const parsedDays = Number(approvedDays);
+  const invalidDays = status === 'approved' && (!Number.isFinite(parsedDays) || parsedDays < 0.5 || parsedDays > 365);
+  const isModified = status === 'approved' && !invalidDays && parsedDays !== reqDays;
+
+  const mut = useMutation({
+    mutationFn: async () => {
+      const body =
+        status === 'rejected'
+          ? {
+              status: 'rejected',
+              rejectionReason: note.trim() || 'Rejected by approver',
+            }
+          : {
+              status: 'approved',
+              approvedDays: parsedDays,
+              approvedFromDate,
+              approvedToDate,
+              approvalNote: note.trim() || undefined,
+            };
+      await api.patch(`/leave-attendance/leave-requests/${request.id}/decision`, body);
+    },
+    onSuccess: () => {
+      invalidateLeaveSuite(qc);
+      onClose();
+    },
+  });
+
+  const stageTitle = isDelegated
+    ? 'Stage 1: Delegated Approval (1/2)'
+    : isStage2
+      ? 'Stage 2: Final Approval (2/2)'
+      : 'Stage 1: 1st Approval (1/2)';
+
+  return (
+    <Modal
+      title={stageTitle}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose} disabled={mut.isPending}>
+            Close
+          </button>
+          <button
+            type="button"
+            className={`btn ${status === 'rejected' ? 'solid-danger' : 'primary'}`}
+            disabled={mut.isPending || invalidDays || (status === 'approved' && approvedFromDate > approvedToDate)}
+            onClick={() => mut.mutate()}
+          >
+            {mut.isPending
+              ? 'Submitting…'
+              : status === 'rejected'
+                ? 'Confirm Rejection'
+                : isStage2
+                  ? 'Confirm Final Approval (2/2)'
+                  : 'Approve (1/2)'}
+          </button>
+        </>
+      }
+    >
+      <div style={{ background: 'var(--surface-2)', padding: '10px 12px', borderRadius: 6, marginBottom: 14, fontSize: '0.9rem' }}>
+        <div>
+          <strong>{request.employeeName}</strong>{' '}
+          <span className="muted mono small">({request.employeeNo})</span> — <strong>{request.typeLabel}</strong>
+        </div>
+        <div className="muted small" style={{ marginTop: 4 }}>
+          Requested: <strong className="mono">{formatDate(request.fromDate)} – {formatDate(request.toDate)}</strong> ({reqDays} day{reqDays === 1 ? '' : 's'})
+        </div>
+        {request.reason && (
+          <div className="muted small" style={{ marginTop: 4 }}>
+            Reason: {request.reason}
+          </div>
+        )}
+        {isStage2 && request.l1ApprovedByName && (
+          <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }} className="small">
+            1st Approval by <strong>{request.l1ApprovedByName}</strong>
+            {request.l1ApprovedDays !== null && request.l1ApprovedDays !== undefined ? ` — ${request.l1ApprovedDays} day(s)` : ''}
+            {request.l1Note ? <div className="muted">Note: {request.l1Note}</div> : null}
+          </div>
+        )}
+      </div>
+
+      <div className="form-grid">
+        <Field label="Decision" htmlFor="lr-rev-status" full>
+          <select id="lr-rev-status" value={status} onChange={(e) => setStatus(e.target.value as 'approved' | 'rejected')}>
+            <option value="approved">Approve{isStage2 ? ' (Final 2/2)' : ' (Stage 1/2)'}</option>
+            <option value="rejected">Reject</option>
+          </select>
+        </Field>
+
+        {status === 'approved' && (
+          <>
+            <Field label="Approved From" htmlFor="lr-app-from">
+              <input
+                id="lr-app-from"
+                type="date"
+                value={approvedFromDate}
+                max={approvedToDate}
+                onChange={(e) => setApprovedFromDate(e.target.value)}
+              />
+            </Field>
+            <Field label="Approved To" htmlFor="lr-app-to">
+              <input
+                id="lr-app-to"
+                type="date"
+                value={approvedToDate}
+                min={approvedFromDate}
+                onChange={(e) => setApprovedToDate(e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Approved Days"
+              htmlFor="lr-app-days"
+              hint={`Employee requested ${reqDays} day(s). You can adjust up or down before approving.`}
+              error={invalidDays ? 'Enter a value between 0.5 and 365' : undefined}
+              full
+            >
+              <input
+                id="lr-app-days"
+                type="number"
+                step="0.5"
+                min="0.5"
+                max="365"
+                value={approvedDays}
+                onChange={(e) => setApprovedDays(e.target.value)}
+              />
+            </Field>
+            {isModified && (
+              <div className="full small" style={{ background: '#fef3c7', color: '#92400e', padding: '8px 10px', borderRadius: 6 }}>
+                Modified approval: <strong>{parsedDays}</strong> of <strong>{reqDays}</strong> requested day(s) will be approved and deducted from balance.
+              </div>
+            )}
+          </>
+        )}
+
+        <Field label={status === 'rejected' ? 'Rejection Reason' : 'Approval Note (optional)'} htmlFor="lr-rev-note" full>
+          <textarea
+            id="lr-rev-note"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            maxLength={500}
+            placeholder={
+              status === 'rejected'
+                ? 'Explain why this request is rejected…'
+                : 'Optional note (e.g. approved 2 days due to workload)…'
+            }
+          />
+        </Field>
+
         {mut.isError && (
           <div className="full">
             <Alert>{errorMessage(mut.error)}</Alert>

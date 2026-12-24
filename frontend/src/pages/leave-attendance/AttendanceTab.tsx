@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { api, errorMessage } from '../../api/client';
 import type {
   AttendanceCorrectionRow,
@@ -62,6 +62,9 @@ export default function AttendanceTab({
   const [page, setPage] = useState(1);
   const [holYear, setHolYear] = useState(currentYear());
   const [location, setLocation] = useState('');
+  const [gpsCoords, setGpsCoords] = useState<{ latitude: number; longitude: number; accuracy?: number } | null>(null);
+  const [gpsStatus, setGpsStatus] = useState<'idle' | 'locating' | 'ready' | 'error'>('idle');
+  const [gpsError, setGpsError] = useState<string | null>(null);
 
   // Modals
   const [corrModal, setCorrModal] = useState(false);
@@ -76,6 +79,16 @@ export default function AttendanceTab({
   const [deleteHol, setDeleteHol] = useState<HolidayRow | null>(null);
   const [otrModal, setOtrModal] = useState<{ open: boolean; rule?: OvertimeRuleRow } | null>(null);
   const [review, setReview] = useState<{ title: string; summary: string; endpoint: string } | null>(null);
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
+
+  const recalcMut = useMutation({
+    mutationFn: async () =>
+      (await api.post<{ total: number; recalculated: number }>('/leave-attendance/attendance/recalculate')).data,
+    onSuccess: (res) => {
+      invalidateLeaveSuite(qc);
+      setSyncMsg(`Recalculated ${res.recalculated} of ${res.total} attendance record(s) against current rules.`);
+    },
+  });
 
   const employeesQ = useEmployeeOptions(isManagerOrHr || swapModal || assignOpen);
   const deptsQ = useDepartments(assignOpen);
@@ -160,14 +173,36 @@ export default function AttendanceTab({
   });
 
   const checkIn = useMutation({
-    mutationFn: async () =>
-      (await api.post<AttendanceRecord>('/leave-attendance/my/check-in', { location: location.trim() || undefined })).data,
+    mutationFn: async () => {
+      if (!gpsCoords) {
+        throw new Error('GPS location is required to check in. Please capture your GPS location first.');
+      }
+      return (
+        await api.post<AttendanceRecord>('/leave-attendance/my/check-in', {
+          latitude: gpsCoords.latitude,
+          longitude: gpsCoords.longitude,
+          accuracy: gpsCoords.accuracy,
+          location: location.trim() || undefined,
+        })
+      ).data;
+    },
     onSuccess: () => invalidateLeaveSuite(qc),
   });
 
   const checkOut = useMutation({
-    mutationFn: async () =>
-      (await api.post<AttendanceRecord>('/leave-attendance/my/check-out', { location: location.trim() || undefined })).data,
+    mutationFn: async () => {
+      if (!gpsCoords) {
+        throw new Error('GPS location is required to check out. Please capture your GPS location first.');
+      }
+      return (
+        await api.post<AttendanceRecord>('/leave-attendance/my/check-out', {
+          latitude: gpsCoords.latitude,
+          longitude: gpsCoords.longitude,
+          accuracy: gpsCoords.accuracy,
+          location: location.trim() || undefined,
+        })
+      ).data;
+    },
     onSuccess: () => invalidateLeaveSuite(qc),
   });
 
@@ -187,12 +222,118 @@ export default function AttendanceTab({
     },
   });
 
+  function shortAddress(raw: string | null | undefined, maxLen = 36): string {
+    if (!raw) return '';
+    const withoutCoords = raw.replace(/\s*\(-?\d+\.\d+,\s*-?\d+\.\d+\)\s*$/, '').trim();
+    if (!withoutCoords || /^GPS\b/i.test(withoutCoords)) return raw.trim().slice(0, maxLen);
+    const noiseRe = /^(bangladesh|\d{4,6}|.*\b(division|district|metropolitan|zila|upazila)\b.*)$/i;
+    const parts = withoutCoords
+      .split(',')
+      .map((p) => p.replace(/…$/, '').trim())
+      .filter((p) => p.length > 0 && !noiseRe.test(p));
+    const unique: string[] = [];
+    for (const p of parts) {
+      if (!unique.some((u) => u.toLowerCase() === p.toLowerCase())) unique.push(p);
+      if (unique.length >= 3) break;
+    }
+    const short = unique.length ? unique.join(', ') : withoutCoords;
+    return short.length > maxLen ? `${short.slice(0, maxLen - 1).trimEnd()}…` : short;
+  }
+
+  async function resolveClientAddress(lat: number, lng: number): Promise<string> {
+    const coordStr = `(${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}&zoom=18&addressdetails=1`,
+        { headers: { 'Accept-Language': 'en' } },
+      );
+      if (res.ok) {
+        const json = (await res.json()) as {
+          display_name?: string;
+          address?: {
+            road?: string;
+            neighbourhood?: string;
+            quarter?: string;
+            suburb?: string;
+            city_district?: string;
+            city?: string;
+            town?: string;
+            village?: string;
+          };
+        };
+        const a = json?.address;
+        const structured = a
+          ? [a.road, a.neighbourhood ?? a.quarter ?? a.suburb, a.city ?? a.town ?? a.village ?? a.city_district]
+              .filter(Boolean)
+              .join(', ')
+          : '';
+        const picked = shortAddress(structured || json?.display_name, 70);
+        if (picked) return `${picked} ${coordStr}`;
+      }
+    } catch {
+      // Fallback to raw GPS coordinates if reverse geocoding is unreachable
+    }
+    return `GPS ${coordStr}`;
+  }
+
   function captureGps() {
-    if (!navigator.geolocation) return;
+    setGpsError(null);
+    if (!navigator.geolocation) {
+      setGpsStatus('error');
+      setGpsCoords(null);
+      setGpsError('GPS geolocation is not supported by this browser. Use a GPS-enabled browser to check in/out.');
+      return;
+    }
+    setGpsStatus('locating');
     navigator.geolocation.getCurrentPosition(
-      (pos) => setLocation(`${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`),
-      () => undefined,
-      { timeout: 5000 },
+      (pos) => {
+        const coords = {
+          latitude: Number(pos.coords.latitude.toFixed(6)),
+          longitude: Number(pos.coords.longitude.toFixed(6)),
+          accuracy: Math.round(pos.coords.accuracy),
+        };
+        setGpsCoords(coords);
+        setGpsStatus('ready');
+        setLocation(`GPS (${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)})`);
+        void resolveClientAddress(coords.latitude, coords.longitude).then((addr) => setLocation(addr));
+      },
+      (err) => {
+        setGpsCoords(null);
+        setGpsStatus('error');
+        setGpsError(
+          err.code === err.PERMISSION_DENIED
+            ? 'GPS permission denied. Please allow location access in your browser settings to check in or check out.'
+            : err.code === err.POSITION_UNAVAILABLE
+              ? 'GPS position unavailable. Please turn on device location services and try again.'
+              : 'GPS request timed out. Move to a clearer area or click GPS again.',
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+    );
+  }
+
+  // Auto-request GPS on opening the check-in view so users see their verified address right away
+  useEffect(() => {
+    if (view === 'my' && hasEmployee && gpsStatus === 'idle') {
+      captureGps();
+    }
+  }, [view, hasEmployee]);
+
+  function renderLocationWithMap(loc: string | null | undefined) {
+    if (!loc) return '—';
+    const match = /\((-?\d+\.\d+),\s*(-?\d+\.\d+)\)/.exec(loc);
+    const labelText = shortAddress(loc, 34);
+    if (!match) return <span title={loc}>{labelText}</span>;
+    const href = `https://maps.google.com/?q=${match[1]},${match[2]}`;
+    return (
+      <span title={loc} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, maxWidth: '100%' }}>
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 210 }}>
+          {labelText}
+        </span>
+        <a href={href} target="_blank" rel="noreferrer" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
+          Map
+        </a>
+      </span>
     );
   }
 
@@ -238,6 +379,13 @@ export default function AttendanceTab({
                 <div className="actions" style={{ gap: 8, marginBottom: 4 }}>
                   <h2 style={{ margin: 0 }}>Today’s Web Check-In ({formatDate(today)})</h2>
                   <Badge tone="teal">Weekend: Fri &amp; Sat</Badge>
+                  {gpsStatus === 'ready' && gpsCoords ? (
+                    <Badge tone="green">GPS Verified</Badge>
+                  ) : gpsStatus === 'locating' ? (
+                    <Badge tone="amber">Locating GPS…</Badge>
+                  ) : (
+                    <Badge tone="red">GPS Required</Badge>
+                  )}
                 </div>
                 <div className="muted small">
                   {todayAtt ? (
@@ -270,18 +418,25 @@ export default function AttendanceTab({
                 <input
                   type="text"
                   value={location}
-                  onChange={(e) => setLocation(e.target.value)}
-                  placeholder="Location / Office / Remote…"
-                  aria-label="Check-in location"
-                  style={{ minWidth: 190 }}
+                  readOnly
+                  placeholder="Click Get GPS to verify your location…"
+                  aria-label="Verified GPS location"
+                  style={{ minWidth: 250 }}
                 />
-                <button type="button" className="btn sm" onClick={captureGps} title="Fill GPS coordinates">
-                  GPS
+                <button
+                  type="button"
+                  className={`btn sm ${gpsCoords ? '' : 'primary'}`}
+                  disabled={gpsStatus === 'locating'}
+                  onClick={captureGps}
+                  title="Capture current GPS location and address"
+                >
+                  {gpsStatus === 'locating' ? 'Locating…' : gpsCoords ? 'Refresh GPS' : 'Get GPS'}
                 </button>
                 <button
                   type="button"
                   className="btn primary"
-                  disabled={checkIn.isPending || !!todayAtt?.checkIn}
+                  disabled={checkIn.isPending || !!todayAtt?.checkIn || !gpsCoords}
+                  title={!gpsCoords ? 'GPS location is required before checking in' : undefined}
                   onClick={() => checkIn.mutate()}
                 >
                   {checkIn.isPending ? 'Checking in…' : todayAtt?.checkIn ? `Checked In (${todayAtt.checkIn})` : 'Web Check-In'}
@@ -289,13 +444,19 @@ export default function AttendanceTab({
                 <button
                   type="button"
                   className="btn"
-                  disabled={checkOut.isPending || !todayAtt?.checkIn || !!todayAtt?.checkOut}
+                  disabled={checkOut.isPending || !todayAtt?.checkIn || !!todayAtt?.checkOut || !gpsCoords}
+                  title={!gpsCoords ? 'GPS location is required before checking out' : undefined}
                   onClick={() => checkOut.mutate()}
                 >
                   {checkOut.isPending ? 'Checking out…' : todayAtt?.checkOut ? `Checked Out (${todayAtt.checkOut})` : 'Web Check-Out'}
                 </button>
               </div>
             </div>
+            {gpsError && (
+              <div style={{ marginTop: 10 }}>
+                <Alert>{gpsError}</Alert>
+              </div>
+            )}
             {(checkIn.isError || checkOut.isError) && (
               <div style={{ marginTop: 10 }}>
                 <Alert>{errorMessage(checkIn.error ?? checkOut.error)}</Alert>
@@ -372,12 +533,11 @@ export default function AttendanceTab({
                         <td className="right mono small">
                           {a.lateMinutes || a.earlyLeaveMinutes ? `${a.lateMinutes}m / ${a.earlyLeaveMinutes}m` : '—'}
                         </td>
-                        <td className="small">
-                          {a.isExempt ? (
-                            <Badge tone="teal">Exempt: {a.exemptionReason ?? 'Approved'}</Badge>
-                          ) : (
-                            a.checkInLocation ?? a.remarks ?? '—'
-                          )}
+                        <td className="small" style={{ maxWidth: 280 }}>
+                          {a.isExempt && <div style={{ marginBottom: 2 }}><Badge tone="teal">Exempt: {a.exemptionReason ?? 'Approved'}</Badge></div>}
+                          {a.checkInLocation && <div><strong>In:</strong> {renderLocationWithMap(a.checkInLocation)}</div>}
+                          {a.checkOutLocation && <div><strong>Out:</strong> {renderLocationWithMap(a.checkOutLocation)}</div>}
+                          {!a.checkInLocation && !a.checkOutLocation && !a.isExempt && (a.remarks ?? '—')}
                         </td>
                       </tr>
                     ))}
@@ -615,9 +775,11 @@ export default function AttendanceTab({
                           <td className="right mono small">
                             {a.lateMinutes || a.earlyLeaveMinutes ? `${a.lateMinutes}m / ${a.earlyLeaveMinutes}m` : '—'}
                           </td>
-                          <td className="small">
-                            {a.isExempt && <Badge tone="teal">Exempt</Badge>}{' '}
-                            {a.checkInLocation ?? a.remarks ?? (a.checkInIp ? `IP ${a.checkInIp}` : '—')}
+                          <td className="small" style={{ maxWidth: 280 }}>
+                            {a.isExempt && <div style={{ marginBottom: 2 }}><Badge tone="teal">Exempt</Badge></div>}
+                            {a.checkInLocation && <div><strong>In:</strong> {renderLocationWithMap(a.checkInLocation)}</div>}
+                            {a.checkOutLocation && <div><strong>Out:</strong> {renderLocationWithMap(a.checkOutLocation)}</div>}
+                            {!a.checkInLocation && !a.checkOutLocation && (a.remarks ?? (a.checkInIp ? `IP ${a.checkInIp}` : '—'))}
                           </td>
                           {canWriteAtt && (
                             <td className="right actions">
@@ -882,14 +1044,19 @@ export default function AttendanceTab({
       {/* 4. SHIFTS, HOLIDAYS & OVERTIME/LATE RULES */}
       {view === 'schedule' && isManagerOrHr && (
         <div className="grid" style={{ gap: 18 }}>
+          {syncMsg && <Alert kind="success">{syncMsg}</Alert>}
+          {recalcMut.isError && <Alert>{errorMessage(recalcMut.error)}</Alert>}
           <section className="card card-pad">
             <div className="emp-section-head">
               <div>
                 <h2>Shifts &amp; Weekly Off Days</h2>
-                <div className="muted small">Default weekly weekend is Friday &amp; Saturday</div>
+                <div className="muted small">Default weekly weekend is Friday &amp; Saturday. Updating shift times automatically recalculates attendance statuses.</div>
               </div>
               {canWriteAtt && (
                 <div className="actions">
+                  <button type="button" className="btn sm" disabled={recalcMut.isPending} onClick={() => recalcMut.mutate()}>
+                    {recalcMut.isPending ? 'Recalculating…' : 'Recalculate Statuses'}
+                  </button>
                   <button type="button" className="btn sm primary" onClick={() => setShiftModal({ open: true })}>
                     + New Shift
                   </button>
@@ -1125,12 +1292,29 @@ export default function AttendanceTab({
         />
       )}
       {bioOpen && <BiometricImportModal onClose={() => setBioOpen(false)} />}
-      {shiftModal?.open && <ShiftModal shift={shiftModal.shift} onClose={() => setShiftModal(null)} />}
+      {shiftModal?.open && (
+        <ShiftModal
+          shift={shiftModal.shift}
+          onSaved={(count) =>
+            setSyncMsg(
+              count !== undefined
+                ? `Shift saved. Automatically recalculated ${count} attendance record(s).`
+                : 'Shift saved.',
+            )
+          }
+          onClose={() => setShiftModal(null)}
+        />
+      )}
       {assignOpen && (
         <BulkAssignShiftModal
           shifts={shiftsQ.data ?? []}
           departments={deptsQ.data ?? []}
           employees={employeesQ.data ?? []}
+          onSaved={(res) =>
+            setSyncMsg(
+              `Assigned shift to ${res.assigned} employee(s)${res.recalculated !== undefined ? ` and recalculated ${res.recalculated} attendance record(s).` : '.'}`,
+            )
+          }
           onClose={() => setAssignOpen(false)}
         />
       )}
@@ -1147,7 +1331,19 @@ export default function AttendanceTab({
           onClose={() => setDeleteHol(null)}
         />
       )}
-      {otrModal?.open && <OvertimeRuleModal rule={otrModal.rule} onClose={() => setOtrModal(null)} />}
+      {otrModal?.open && (
+        <OvertimeRuleModal
+          rule={otrModal.rule}
+          onSaved={(count) =>
+            setSyncMsg(
+              count !== undefined
+                ? `Overtime/late policy saved. Recalculated ${count} attendance record(s).`
+                : 'Overtime/late policy saved.',
+            )
+          }
+          onClose={() => setOtrModal(null)}
+        />
+      )}
       {review && (
         <ReviewDecisionModal
           title={review.title}

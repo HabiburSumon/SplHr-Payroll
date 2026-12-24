@@ -2691,3 +2691,106 @@ th button.sort {
     justify-content: flex-end;
   }
 }
+
+/* ---------- Payroll & Smart Properties Limited Letterhead (Pad) ---------- */
+.spl-pad-sheet {
+  background: #ffffff;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 28px 34px 22px;
+  color: #0f172a;
+  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
+}
+.spl-pad-sheet.plain {
+  padding: 20px 24px;
+}
+.spl-pad-head {
+  margin-bottom: 18px;
+}
+.spl-pad-head-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 10px;
+}
+.spl-pad-logo {
+  width: 68px;
+  height: 68px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.spl-pad-company {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: #16386f;
+  line-height: 1.15;
+}
+.spl-pad-tagline {
+  font-size: 0.88rem;
+  font-style: italic;
+  font-weight: 600;
+  color: #15549a;
+  margin-top: 2px;
+}
+.spl-pad-divider {
+  height: 3px;
+  width: 100%;
+  background: linear-gradient(90deg, #2d4a7c 0%, #2d4a7c 46%, rgba(45, 74, 124, 0) 100%);
+  border-radius: 2px;
+}
+.spl-pad-body {
+  min-height: 240px;
+}
+.spl-pad-foot {
+  margin-top: 26px;
+  padding-top: 10px;
+  border-top: 1px solid #cbd5e1;
+  text-align: center;
+  font-size: 0.78rem;
+  color: #334155;
+  line-height: 1.48;
+}
+.payslip-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 14px 0;
+}
+.payslip-net-bar {
+  background: #2d4a7c;
+  color: #ffffff;
+  border-radius: 8px;
+  padding: 14px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.payslip-sigs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  margin-top: 34px;
+  font-size: 0.82rem;
+}
+.payslip-sig-line {
+  border-top: 1px solid #64748b;
+  padding-top: 6px;
+}
+.payroll-flags {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+@media (max-width: 780px) {
+  .payslip-cols {
+    grid-template-columns: 1fr;
+  }
+  .payslip-sigs {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+}

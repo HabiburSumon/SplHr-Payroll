@@ -12,8 +12,10 @@ import { DataSource, EntityManager, In, IsNull, Repository } from 'typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Page, toPage } from '../../common/dto/pagination.dto';
 import { CryptoService } from '../../common/crypto/crypto.service';
-import { EmployeeStatus, UserStatus } from '../../common/enums';
+import { EmployeeStatus, MaritalStatus, UserStatus } from '../../common/enums';
+import { probationEnd } from '../../common/hr';
 import { AuthUser, RequestMeta } from '../../common/types';
+import { buildEmployeeCvPdf } from '../../export/letterhead/smartPropertiesPad';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { RefreshToken } from '../auth/refresh-token.entity';
@@ -23,14 +25,20 @@ import { Grade } from '../designations/grade.entity';
 import { BusinessConcern, Unit } from '../organisation/organisation.entity';
 import { User } from '../users/user.entity';
 import { IMPORT_COLUMNS, headerToColumn, mapRow, normalizeEnum, ImportRow } from './employee-import.util';
+import {
+  DocxParsedEmployeeRow,
+  buildEmployeeListSampleDocx,
+  parseEmployeeDocxBuffer,
+} from './employee-docx-import.util';
 import { EmployeeScopeService } from './employee-scope.service';
 import { Employee, EmployeeChange, EmployeeEducation, EmployeeExperience } from './employee.entity';
 import { CreateEmployeeDto, EducationDto, ExperienceDto, ListEmployeesDto, UpdateEmployeeDto } from './employees.dto';
 
 const PLAIN_FIELDS = [
-  'firstName', 'lastName', 'dateOfBirth', 'gender', 'bloodGroup', 'personalEmail', 'workEmail', 'phone',
+  'firstName', 'lastName', 'dateOfBirth', 'gender', 'bloodGroup', 'religion', 'maritalStatus', 'spouseName',
+  'personalEmail', 'workEmail', 'phone', 'secondaryPhone',
   'emergencyContactName', 'emergencyContactPhone', 'emergencyContactRelation', 'presentAddress', 'permanentAddress',
-  'tin', 'bankName', 'bankBranch', 'bankAccountName', 'employmentType', 'status', 'joiningDate', 'probationEndDate',
+  'tin', 'bankName', 'bankBranch', 'bankAccountName', 'routingBranchCode', 'pfEnabled', 'defaultSalary', 'defaultCashAmount', 'defaultIncomeTax', 'projectLocation', 'employmentType', 'status', 'joiningDate', 'probationEndDate',
   'confirmationDate', 'workLocation', 'businessId', 'unitId', 'departmentId', 'designationId', 'gradeId', 'managerId',
 ] as const;
 type PlainField = (typeof PLAIN_FIELDS)[number];
@@ -43,6 +51,56 @@ export interface ImportReport {
   valid: number;
   created: number;
   errors: { row: number; messages: string[] }[];
+}
+
+export interface DocxProjectMappingSuggestion {
+  sourceName: string;
+  suggestedText: string | null;
+  rowCount: number;
+  matchedDepartmentId: string | null;
+  matchedDepartmentName: string | null;
+}
+
+export interface DocxPreviewRow extends DocxParsedEmployeeRow {
+  action: 'new' | 'update' | 'warning';
+  existingEmployeeId: string | null;
+  existingEmployeeName: string | null;
+}
+
+export interface DocxPreviewReport {
+  fileName: string;
+  bannerLines: string[];
+  headersDetected: string[];
+  summary: {
+    totalRows: number;
+    employeesCount: number;
+    newCount: number;
+    updateCount: number;
+    secondaryMergedCount: number;
+    warningCount: number;
+    invalidCount: number;
+  };
+  projects: DocxProjectMappingSuggestion[];
+  rows: DocxPreviewRow[];
+}
+
+export type DocxUpsertPolicy = 'skip' | 'update' | 'create';
+
+export interface DocxCommitOptions {
+  upsertPolicy: DocxUpsertPolicy;
+  projectMappings: Record<string, string>;
+  applyTypoSuggestions?: boolean;
+  defaultEmploymentType?: string;
+  defaultJoiningDate?: string;
+}
+
+export interface DocxCommitReport {
+  imported: number;
+  updated: number;
+  skipped: number;
+  mergedContacts: number;
+  createdDepartments: string[];
+  errors: { row: number; employeeNo: string; message: string }[];
 }
 
 const PHOTO_FILE_RE = /^[0-9a-f-]{36}\.(jpg|png|webp)$/;
@@ -184,7 +242,7 @@ export class EmployeesService {
 
   // ----------------------------------------------------------------- create
   /**
-   * With a business concern the number is <CODE>-<running no>, e.g. STBL-001, counted per business.
+   * With a business concern the number is <CODE>-<running no>, e.g. SPL-001, counted per business.
    * Otherwise the group-wide EMP-000001 sequence is used. The counter row is locked by the upsert,
    * so concurrent creates in the same business never get the same number.
    */
@@ -280,8 +338,12 @@ export class EmployeesService {
     const { gradeFromDesignation } = await this.validateRefs(manager, dto as never);
     await this.assertUnique(manager, dto);
     const { nid, bankAccountNumber, ...rest } = dto;
+    const autoProbationEnd =
+      !dto.probationEndDate && dto.joiningDate ? probationEnd(dto.joiningDate, 6) : dto.probationEndDate;
     const emp = manager.create(Employee, {
       ...rest,
+      spouseName: dto.maritalStatus === MaritalStatus.MARRIED ? (dto.spouseName ?? null) : null,
+      probationEndDate: autoProbationEnd ?? null,
       lastName: dto.lastName ?? null,
       gradeId: dto.gradeId ?? gradeFromDesignation ?? null,
       status: dto.status ?? EmployeeStatus.ACTIVE,
@@ -357,8 +419,21 @@ export class EmployeesService {
     for (const f of PLAIN_FIELDS) {
       if (f in patch) next[f] = patch[f] === '' ? null : patch[f];
     }
+    // Auto-set probationEndDate to 6 months after joiningDate whenever joiningDate changes (unless explicitly set) or probationEndDate is cleared
+    if (
+      ('joiningDate' in next && typeof next.joiningDate === 'string' && !('probationEndDate' in next)) ||
+      ('probationEndDate' in next && next.probationEndDate === null)
+    ) {
+      const jd = (next.joiningDate ?? current.joiningDate) as string | undefined;
+      if (jd) next.probationEndDate = probationEnd(jd, 6);
+    }
     // Validate against the merged result, not just the delta.
     const merged = { ...Object.fromEntries(PLAIN_FIELDS.map((f) => [f, (current as never)[f]])), ...next };
+    // Clear spouse name if employee is not married
+    if (merged.maritalStatus !== MaritalStatus.MARRIED && ('maritalStatus' in next || 'spouseName' in next)) {
+      next.spouseName = null;
+      merged.spouseName = null;
+    }
     const before = { ...current };
 
     const diffs = await this.dataSource.transaction(async (m) => {
@@ -460,6 +535,46 @@ export class EmployeesService {
         await m.update(User, user.id, { status: UserStatus.INACTIVE });
         await m.update(RefreshToken, { userId: user.id, revokedAt: IsNull() }, { revokedAt: new Date() });
       }
+      // Clean up open/pending leave & active payroll artifacts for the deleted employee
+      await m.query(
+        `UPDATE leave_requests SET status = 'cancelled', rejection_reason = COALESCE(rejection_reason, 'Employee deleted')
+         WHERE employee_id = $1 AND status = 'pending'`,
+        [id],
+      );
+      await m.query(
+        `UPDATE salary_structures SET is_active = false, effective_to = CURRENT_DATE
+         WHERE employee_id = $1 AND is_active = true`,
+        [id],
+      );
+      const draftRuns: { pay_run_id: string }[] = await m.query(
+        `DELETE FROM payslips WHERE employee_id = $1 AND pay_status = 'draft' RETURNING pay_run_id`,
+        [id],
+      );
+      const runIds = [...new Set(draftRuns.map((r) => r.pay_run_id))];
+      for (const rid of runIds) {
+        await m.query(
+          `UPDATE pay_runs pr SET
+             employee_count = sub.cnt,
+             total_gross = sub.gross,
+             total_deductions = sub.ded,
+             total_net = sub.net,
+             total_cash = sub.cash,
+             total_bank = sub.bank,
+             total_pf_contribution = sub.pf
+           FROM (
+             SELECT COUNT(*)::int AS cnt,
+                    COALESCE(SUM(gross_earnings), 0) AS gross,
+                    COALESCE(SUM(total_deductions), 0) AS ded,
+                    COALESCE(SUM(net_pay), 0) AS net,
+                    COALESCE(SUM(cash_amount), 0) AS cash,
+                    COALESCE(SUM(bank_amount), 0) AS bank,
+                    COALESCE(SUM(pf_employer_contribution), 0) AS pf
+             FROM payslips WHERE pay_run_id = $1
+           ) sub
+           WHERE pr.id = $1`,
+          [rid],
+        );
+      }
     });
     await this.audit.log({
       action: 'employee.delete',
@@ -469,6 +584,93 @@ export class EmployeesService {
       before: { employeeNo: emp.employeeNo, name: `${emp.firstName} ${emp.lastName ?? ''}`.trim() },
       meta,
     });
+  }
+
+  async exportCvPdf(id: string, actor: AuthUser, meta: RequestMeta): Promise<{ buffer: Buffer; filename: string }> {
+    const e = await this.loadScoped(id, actor, true);
+    const canSee = actor.permissions.includes('employee:view-sensitive');
+    const rawNid = this.crypto.decrypt(e.nidEncrypted);
+    const rawBank = this.crypto.decrypt(e.bankAccountNumberEncrypted);
+    const nid = canSee ? rawNid : this.crypto.mask(rawNid);
+    const bankAccountNumber = canSee ? rawBank : this.crypto.mask(rawBank);
+
+    const fmtLabel = (v: string | null | undefined) =>
+      v ? v.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase()) : null;
+
+    let photoJpeg: Buffer | null = null;
+    const prefix = `/api/employees/${e.id}/photo/`;
+    if (e.photoUrl && e.photoUrl.startsWith(prefix)) {
+      const file = e.photoUrl.slice(prefix.length);
+      if (PHOTO_FILE_RE.test(file) && file.toLowerCase().endsWith('.jpg')) {
+        const dir = await this.getPhotosDir().catch(() => this.photosDir);
+        photoJpeg = await fs.readFile(join(dir, file)).catch(() => null);
+      }
+    }
+
+    const name = `${e.firstName} ${e.lastName ?? ''}`.trim();
+    const initialsStr = `${e.firstName?.[0] ?? ''}${e.lastName?.[0] ?? e.firstName?.[1] ?? ''}`.toUpperCase();
+    const emergency = [
+      e.emergencyContactName,
+      e.emergencyContactRelation ? `(${e.emergencyContactRelation})` : null,
+      e.emergencyContactPhone,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const education = [...(e.education ?? [])].sort((a, b) => (b.passingYear ?? 0) - (a.passingYear ?? 0));
+    const experience = [...(e.experience ?? [])].sort((a, b) => (b.fromDate ?? '').localeCompare(a.fromDate ?? ''));
+
+    const buffer = buildEmployeeCvPdf({
+      employeeNo: e.employeeNo,
+      fullName: name,
+      initials: initialsStr,
+      status: fmtLabel(e.status) ?? e.status,
+      employmentType: fmtLabel(e.employmentType) ?? e.employmentType,
+      designation: e.designation?.name ?? null,
+      department: e.department?.name ?? null,
+      business: e.business ? `${e.business.name} (${e.business.code})` : null,
+      workEmail: e.workEmail,
+      personalEmail: e.personalEmail,
+      phone: e.phone,
+      secondaryPhone: e.secondaryPhone,
+      workLocation: e.workLocation,
+      projectLocation: e.projectLocation,
+      managerName: e.manager ? `${e.manager.firstName} ${e.manager.lastName ?? ''}`.trim() : null,
+      joiningDate: e.joiningDate,
+      probationEndDate: e.probationEndDate,
+      confirmationDate: e.confirmationDate,
+      dateOfBirth: e.dateOfBirth,
+      gender: fmtLabel(e.gender),
+      bloodGroup: e.bloodGroup,
+      religion: e.religion,
+      maritalStatus: fmtLabel(e.maritalStatus),
+      spouseName: e.maritalStatus === MaritalStatus.MARRIED ? e.spouseName : null,
+      presentAddress: e.presentAddress,
+      permanentAddress: e.permanentAddress,
+      emergencyContact: emergency || null,
+      nid,
+      tin: e.tin,
+      bankName: e.bankName,
+      bankBranch: e.bankBranch,
+      bankAccountName: e.bankAccountName,
+      bankAccountNumber,
+      pfEnabled: !!e.pfEnabled,
+      photoJpeg,
+      education,
+      experience,
+      letterhead: true,
+    });
+
+    await this.audit.log({
+      action: 'employee.cv.export',
+      actor,
+      entity: 'employee',
+      entityId: e.id,
+      meta,
+    });
+
+    const safeName = name.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Employee';
+    return { buffer, filename: `CV-${e.employeeNo}-${safeName}.pdf` };
   }
 
   // ----------------------------------------------------------- profile photo
@@ -867,6 +1069,336 @@ export class EmployeesService {
       throw err;
     }
     await this.audit.log({ action: 'employee.import', actor, entity: 'employee', after: { created: report.created, file: file.originalname }, meta });
+    return report;
+  }
+
+  // ------------------------------------------------------- Smart Properties .docx Import
+
+  docxImportTemplate(): Buffer {
+    return buildEmployeeListSampleDocx();
+  }
+
+  private matchDepartmentForProject(projectName: string, depts: Department[]): Department | null {
+    const clean = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const target = clean(projectName);
+    if (!target) return null;
+    const exact = depts.find((d) => clean(d.name) === target || clean(d.code) === target);
+    if (exact) return exact;
+    const partial = depts.find(
+      (d) => clean(d.name).includes(target) || (target.length >= 4 && target.includes(clean(d.name))),
+    );
+    return partial ?? null;
+  }
+
+  async previewDocxImport(file: { buffer: Buffer; originalname: string }): Promise<DocxPreviewReport> {
+    if (!/\.docx$/i.test(file.originalname)) {
+      throw new BadRequestException('Please upload a Word (.docx) file');
+    }
+    let parsed;
+    try {
+      parsed = parseEmployeeDocxBuffer(file.buffer);
+    } catch (err) {
+      throw new BadRequestException((err as Error).message || 'Failed to parse .docx document');
+    }
+
+    const depts = await this.departments.find({ where: { isActive: true }, order: { name: 'ASC' } });
+    const empNos = [...new Set(parsed.rows.map((r) => r.employeeNo).filter(Boolean))];
+    const existingEmps = empNos.length
+      ? await this.repo.find({
+          where: { employeeNo: In(empNos), deletedAt: IsNull() },
+          select: { id: true, employeeNo: true, firstName: true, lastName: true },
+        })
+      : [];
+    const byNo = new Map(existingEmps.map((e) => [e.employeeNo.trim().toLowerCase(), e]));
+
+    const projectCounts = new Map<string, { count: number; suggestion: string | null }>();
+    let newCount = 0;
+    let updateCount = 0;
+    let warningCount = 0;
+    let invalidCount = 0;
+
+    const previewRows: DocxPreviewRow[] = parsed.rows.map((row) => {
+      const pEntry = projectCounts.get(row.projectName) ?? { count: 0, suggestion: row.projectSuggestion };
+      pEntry.count += 1;
+      projectCounts.set(row.projectName, pEntry);
+
+      const matched = row.employeeNo ? byNo.get(row.employeeNo.trim().toLowerCase()) : undefined;
+      const hasErrors = row.errors.length > 0;
+      const hasWarnings = row.warnings.length > 0;
+      if (hasErrors) invalidCount++;
+      if (hasWarnings) warningCount++;
+
+      let action: DocxPreviewRow['action'] = 'new';
+      if (hasErrors) action = 'warning';
+      else if (matched) {
+        action = 'update';
+        updateCount++;
+      } else {
+        action = 'new';
+        newCount++;
+      }
+
+      return {
+        ...row,
+        action,
+        existingEmployeeId: matched?.id ?? null,
+        existingEmployeeName: matched ? `${matched.firstName} ${matched.lastName ?? ''}`.trim() : null,
+      };
+    });
+
+    const projects: DocxProjectMappingSuggestion[] = [...projectCounts.entries()].map(([sourceName, info]) => {
+      const matched =
+        this.matchDepartmentForProject(sourceName, depts) ??
+        (info.suggestion ? this.matchDepartmentForProject(info.suggestion, depts) : null);
+      return {
+        sourceName,
+        suggestedText: info.suggestion,
+        rowCount: info.count,
+        matchedDepartmentId: matched?.id ?? null,
+        matchedDepartmentName: matched?.name ?? null,
+      };
+    });
+
+    return {
+      fileName: file.originalname,
+      bannerLines: parsed.bannerLines,
+      headersDetected: parsed.headersDetected,
+      summary: {
+        totalRows: parsed.totalTableRows,
+        employeesCount: previewRows.length,
+        newCount,
+        updateCount,
+        secondaryMergedCount: parsed.secondaryMergedCount,
+        warningCount,
+        invalidCount,
+      },
+      projects,
+      rows: previewRows,
+    };
+  }
+
+  private async ensureDepartmentForProject(
+    manager: EntityManager,
+    name: string,
+    createdList: string[],
+    cache: Map<string, Department>,
+  ): Promise<Department> {
+    const key = name.trim().toLowerCase();
+    const cached = cache.get(key);
+    if (cached) return cached;
+
+    const existing = await manager
+      .createQueryBuilder(Department, 'd')
+      .where('LOWER(d.name) = :n', { n: key })
+      .getOne();
+    if (existing) {
+      cache.set(key, existing);
+      return existing;
+    }
+
+    const baseCode = name
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '')
+      .slice(0, 10) || 'SITE';
+    let code = baseCode;
+    let suffix = 1;
+    while (await manager.exists(Department, { where: { code } })) {
+      code = `${baseCode.slice(0, 8)}${suffix++}`;
+    }
+
+    const created = await manager.save(
+      Department,
+      manager.create(Department, {
+        code,
+        name: name.trim(),
+        isActive: true,
+      }),
+    );
+    cache.set(key, created);
+    createdList.push(created.name);
+    return created;
+  }
+
+  private async ensureDesignation(
+    manager: EntityManager,
+    name: string,
+    departmentId: string | null,
+    cache: Map<string, Designation>,
+  ): Promise<Designation | null> {
+    const clean = name.trim();
+    if (!clean) return null;
+    const key = `${clean.toLowerCase()}::${departmentId ?? ''}`;
+    const hit = cache.get(key);
+    if (hit) return hit;
+
+    const existing = await manager
+      .createQueryBuilder(Designation, 'dg')
+      .where('LOWER(dg.name) = :n', { n: clean.toLowerCase() })
+      .getOne();
+    if (existing) {
+      cache.set(key, existing);
+      return existing;
+    }
+
+    const created = await manager.save(
+      Designation,
+      manager.create(Designation, {
+        name: clean,
+        departmentId,
+        isActive: true,
+      }),
+    );
+    cache.set(key, created);
+    return created;
+  }
+
+  async commitDocxImport(
+    file: { buffer: Buffer; originalname: string },
+    opts: DocxCommitOptions,
+    actor: AuthUser,
+    meta: RequestMeta,
+  ): Promise<DocxCommitReport> {
+    if (!/\.docx$/i.test(file.originalname)) {
+      throw new BadRequestException('Please upload a Word (.docx) file');
+    }
+    let parsed;
+    try {
+      parsed = parseEmployeeDocxBuffer(file.buffer);
+    } catch (err) {
+      throw new BadRequestException((err as Error).message || 'Failed to parse .docx document');
+    }
+
+    const policy: DocxUpsertPolicy = ['skip', 'update', 'create'].includes(opts.upsertPolicy) ? opts.upsertPolicy : 'update';
+    const defaultEmploymentType = opts.defaultEmploymentType || 'permanent';
+    const defaultJoiningDate = opts.defaultJoiningDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.defaultJoiningDate)
+      ? opts.defaultJoiningDate
+      : new Date().toISOString().slice(0, 10);
+    const projectMappings = opts.projectMappings ?? {};
+    const applyTypos = !!opts.applyTypoSuggestions;
+
+    const report: DocxCommitReport = {
+      imported: 0,
+      updated: 0,
+      skipped: 0,
+      mergedContacts: parsed.secondaryMergedCount,
+      createdDepartments: [],
+      errors: [],
+    };
+
+    const deptCache = new Map<string, Department>();
+    const desigCache = new Map<string, Designation>();
+
+    await this.dataSource.transaction(async (m) => {
+      const existingDepts = await m.find(Department, { where: { isActive: true } });
+      const deptById = new Map(existingDepts.map((d) => [d.id, d]));
+
+      for (const row of parsed.rows) {
+        if (row.errors.length > 0) {
+          report.errors.push({ row: row.rowNumber, employeeNo: row.employeeNo || '—', message: row.errors.join('; ') });
+          report.skipped++;
+          continue;
+        }
+
+        try {
+          const finalProject = applyTypos && row.projectSuggestion ? row.projectSuggestion : row.projectName;
+          const finalDesigName = applyTypos && row.designationSuggestion ? row.designationSuggestion : row.designation;
+
+          const mappingVal = projectMappings[row.projectName] ?? '';
+          let dept: Department | null = null;
+          if (mappingVal === '__create__') {
+            dept = await this.ensureDepartmentForProject(m, finalProject, report.createdDepartments, deptCache);
+          } else if (mappingVal && deptById.has(mappingVal)) {
+            dept = deptById.get(mappingVal)!;
+          }
+
+          const desig = finalDesigName
+            ? await this.ensureDesignation(m, finalDesigName, dept?.id ?? null, desigCache)
+            : null;
+
+          const existing = row.employeeNo
+            ? await m
+                .createQueryBuilder(Employee, 'e')
+                .where('LOWER(e.employeeNo) = :no AND e.deletedAt IS NULL', { no: row.employeeNo.trim().toLowerCase() })
+                .getOne()
+            : null;
+
+          if (existing) {
+            if (policy === 'skip') {
+              report.skipped++;
+              continue;
+            }
+            if (policy === 'update') {
+              const patch: Partial<Employee> = {
+                firstName: row.firstName,
+                lastName: row.lastName,
+                phone: row.phone ?? existing.phone,
+                secondaryPhone: row.secondaryPhone ?? existing.secondaryPhone,
+                workLocation: finalProject,
+                ...(dept ? { departmentId: dept.id } : {}),
+                ...(desig ? { designationId: desig.id } : {}),
+              };
+              await m.update(Employee, existing.id, patch);
+              await m.insert(EmployeeChange, {
+                employeeId: existing.id,
+                field: 'docxImport',
+                oldValue: existing.phone ?? null,
+                newValue: [row.phone, row.secondaryPhone].filter(Boolean).join(' / ') || 'updated',
+                changedBy: actor.id,
+                changedByEmail: actor.email,
+              });
+              report.updated++;
+              continue;
+            }
+            // policy === 'create': generate a fresh sequence number instead of colliding on employeeNo
+          }
+
+          let employeeNo = row.employeeNo.trim();
+          if (!employeeNo || (existing && policy === 'create')) {
+            employeeNo = await this.nextEmployeeNo(m, null);
+          }
+
+          const newEmp = m.create(Employee, {
+            employeeNo,
+            firstName: row.firstName,
+            lastName: row.lastName,
+            phone: row.phone,
+            secondaryPhone: row.secondaryPhone,
+            departmentId: dept?.id ?? null,
+            designationId: desig?.id ?? null,
+            workLocation: finalProject,
+            employmentType: defaultEmploymentType as Employee['employmentType'],
+            status: EmployeeStatus.ACTIVE,
+            joiningDate: defaultJoiningDate,
+          });
+          await m.save(Employee, newEmp);
+          report.imported++;
+        } catch (err) {
+          report.errors.push({
+            row: row.rowNumber,
+            employeeNo: row.employeeNo || '—',
+            message: (err as Error).message || 'Failed to save row',
+          });
+          report.skipped++;
+        }
+      }
+    });
+
+    await this.audit.log({
+      action: 'employee.import.docx',
+      actor,
+      entity: 'employee',
+      after: {
+        file: file.originalname,
+        policy,
+        imported: report.imported,
+        updated: report.updated,
+        skipped: report.skipped,
+        mergedContacts: report.mergedContacts,
+        createdDepartments: report.createdDepartments.length,
+        errors: report.errors.length,
+      },
+      meta,
+    });
     return report;
   }
 }

@@ -200,4 +200,50 @@ describe('EmployeeDetail profile photo', () => {
     });
     expect(postSpy).not.toHaveBeenCalled();
   });
+
+  it('displays religion, marital status, spouse name when married, and downloads CV PDF', async () => {
+    const getSpy = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/employees/emp-1/cv') {
+        return { data: new Blob(['%PDF-1.4'], { type: 'application/pdf' }) } as never;
+      }
+      return {
+        data: makeEmployee({
+          religion: 'Islam',
+          maritalStatus: 'married',
+          spouseName: 'Karim Rahman',
+        }),
+      } as never;
+    });
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:mock-cv');
+    URL.revokeObjectURL = vi.fn();
+
+    try {
+      renderDetail({
+        id: 'u-1',
+        email: 'hana@smart.example',
+        employeeId: 'emp-1',
+        photoUrl: null,
+        roles: ['Employee'],
+        permissions: ['employee:read'],
+        scope: 'own',
+        mustChangePassword: false,
+      });
+
+      await waitFor(() => {
+        expect(screen.getByText('Islam')).toBeInTheDocument();
+        expect(screen.getByText('Married')).toBeInTheDocument();
+        expect(screen.getByText('Karim Rahman')).toBeInTheDocument();
+      });
+
+      await userEvent.click(screen.getByRole('button', { name: 'Download profile (CV)' }));
+      await waitFor(() => {
+        expect(getSpy).toHaveBeenCalledWith('/employees/emp-1/cv', { responseType: 'blob', params: {} });
+      });
+    } finally {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
+  });
 });

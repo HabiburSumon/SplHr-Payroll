@@ -5,6 +5,8 @@ import { api, errorMessage } from '../api/client';
 import type { EmployeeRow, ImportReport, Page } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { Alert, Badge, Empty, Loading, Modal, PageHeader, Pagination } from '../components/ui';
+import { Tabs } from '../components/kpi';
+import { DocxImportPanel } from './employees/DocxImportPanel';
 import { formatDate, fullName, label } from '../lib/format';
 import { useBusinesses, useDebounced, useDepartments } from '../lib/hooks';
 
@@ -167,6 +169,7 @@ export default function Employees() {
 function ImportDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
+  const [mode, setMode] = useState<'docx' | 'excel'>('docx');
   const [file, setFile] = useState<File | null>(null);
   const [report, setReport] = useState<ImportReport | null>(null);
 
@@ -199,54 +202,71 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
       onClose={onClose}
       wide
       footer={
-        <>
-          <button className="btn" onClick={onClose}>{done ? 'Close' : 'Cancel'}</button>
-          {!done && (
-            <>
-              <button className="btn" disabled={!file || run.isPending} onClick={() => run.mutate(true)}>Check file</button>
-              <button className="btn primary" disabled={!file || run.isPending || (report !== null && report.errors.length > 0)} onClick={() => run.mutate(false)}>
-                {run.isPending ? 'Working…' : 'Import'}
-              </button>
-            </>
-          )}
-        </>
+        mode === 'excel' ? (
+          <>
+            <button className="btn" onClick={onClose}>{done ? 'Close' : 'Cancel'}</button>
+            {!done && (
+              <>
+                <button className="btn" disabled={!file || run.isPending} onClick={() => run.mutate(true)}>Check file</button>
+                <button className="btn primary" disabled={!file || run.isPending || (report !== null && report.errors.length > 0)} onClick={() => run.mutate(false)}>
+                  {run.isPending ? 'Working…' : 'Import'}
+                </button>
+              </>
+            )}
+          </>
+        ) : undefined
       }
     >
-      <p style={{ marginTop: 0 }}>
-        Upload an Excel (.xlsx) or CSV file, up to 2000 rows. Required columns: <code>firstName</code>, <code>employmentType</code>, <code>joiningDate</code>.{' '}
-        <button className="btn sm" onClick={template}>Download template</button>
-      </p>
-      <p className="muted small">Nothing is saved unless every row is valid. Use “Check file” first to see problems.</p>
-      <input
-        ref={input}
-        type="file"
-        accept=".xlsx,.csv"
-        aria-label="File to import"
-        onChange={(e: ChangeEvent<HTMLInputElement>) => { setFile(e.target.files?.[0] ?? null); setReport(null); run.reset(); }}
+      <Tabs
+        tabs={[
+          { id: 'docx' as const, label: 'Word (.docx) — SPL Format' },
+          { id: 'excel' as const, label: 'Excel / CSV' },
+        ]}
+        value={mode}
+        onChange={setMode}
       />
-      {run.isError && <div style={{ marginTop: 14 }}><Alert>{errorMessage(run.error)}</Alert></div>}
-      {report && (
-        <div style={{ marginTop: 16 }}>
-          {report.errors.length === 0 ? (
-            <Alert kind="success">
-              {report.dryRun ? `${report.valid} of ${report.total} rows are valid and ready to import.` : `Imported ${report.created} employees.`}
-            </Alert>
-          ) : (
-            <>
-              <Alert>{report.errors.length} row(s) have problems. Fix them and upload again; nothing was imported.</Alert>
-              <div className="table-wrap" style={{ marginTop: 10, maxHeight: 260, overflow: 'auto' }}>
-                <table>
-                  <thead><tr><th>Row</th><th>Problem</th></tr></thead>
-                  <tbody>
-                    {report.errors.map((e) => (
-                      <tr key={e.row}><td className="mono">{e.row || '—'}</td><td>{e.messages.join('; ')}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
+
+      {mode === 'docx' ? (
+        <DocxImportPanel onClose={onClose} />
+      ) : (
+        <>
+          <p style={{ marginTop: 0 }}>
+            Upload an Excel (.xlsx) or CSV file, up to 2000 rows. Required columns: <code>firstName</code>, <code>employmentType</code>, <code>joiningDate</code>.{' '}
+            <button className="btn sm" onClick={template}>Download template</button>
+          </p>
+          <p className="muted small">Nothing is saved unless every row is valid. Use “Check file” first to see problems.</p>
+          <input
+            ref={input}
+            type="file"
+            accept=".xlsx,.csv"
+            aria-label="File to import"
+            onChange={(e: ChangeEvent<HTMLInputElement>) => { setFile(e.target.files?.[0] ?? null); setReport(null); run.reset(); }}
+          />
+          {run.isError && <div style={{ marginTop: 14 }}><Alert>{errorMessage(run.error)}</Alert></div>}
+          {report && (
+            <div style={{ marginTop: 16 }}>
+              {report.errors.length === 0 ? (
+                <Alert kind="success">
+                  {report.dryRun ? `${report.valid} of ${report.total} rows are valid and ready to import.` : `Imported ${report.created} employees.`}
+                </Alert>
+              ) : (
+                <>
+                  <Alert>{report.errors.length} row(s) have problems. Fix them and upload again; nothing was imported.</Alert>
+                  <div className="table-wrap" style={{ marginTop: 10, maxHeight: 260, overflow: 'auto' }}>
+                    <table>
+                      <thead><tr><th>Row</th><th>Problem</th></tr></thead>
+                      <tbody>
+                        {report.errors.map((e) => (
+                          <tr key={e.row}><td className="mono">{e.row || '—'}</td><td>{e.messages.join('; ')}</td></tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
           )}
-        </div>
+        </>
       )}
     </Modal>
   );

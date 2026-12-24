@@ -61,6 +61,10 @@ export class UpdateLeaveRequestDto extends PartialType(CreateLeaveRequestDto) {}
 
 export class ApproveRejectLeaveDto {
   @ApiProperty({ enum: [LeaveStatus.APPROVED, LeaveStatus.REJECTED] }) @IsIn([LeaveStatus.APPROVED, LeaveStatus.REJECTED]) status: LeaveStatus.APPROVED | LeaveStatus.REJECTED;
+  @ApiPropertyOptional({ minimum: 0.5, maximum: 365 }) @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.5) @Max(365) approvedDays?: number;
+  @ApiPropertyOptional({ description: 'YYYY-MM-DD' }) @IsOptional() @Transform(emptyToUndefined) @IsDateString() approvedFromDate?: string;
+  @ApiPropertyOptional({ description: 'YYYY-MM-DD' }) @IsOptional() @Transform(emptyToUndefined) @IsDateString() approvedToDate?: string;
+  @ApiPropertyOptional() @IsOptional() @Transform(emptyToUndefined) @IsString() @Length(1, 2000) approvalNote?: string;
   @ApiPropertyOptional() @IsOptional() @Transform(emptyToUndefined) @IsString() @Length(1, 2000) rejectionReason?: string;
 }
 
@@ -125,6 +129,27 @@ export class ProvisionYearBalancesDto {
 // ==================== Attendance ====================
 
 export class WebCheckDto {
+  @ApiProperty({ description: 'GPS latitude (-90 to 90)' })
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude: number;
+
+  @ApiProperty({ description: 'GPS longitude (-180 to 180)' })
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude: number;
+
+  @ApiPropertyOptional({ description: 'GPS accuracy in meters' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  accuracy?: number;
+
   @ApiPropertyOptional() @IsOptional() @Transform(emptyToUndefined) @IsString() @Length(1, 255) location?: string;
   @ApiPropertyOptional() @IsOptional() @Transform(emptyToUndefined) @IsString() @Length(1, 500) remarks?: string;
 }

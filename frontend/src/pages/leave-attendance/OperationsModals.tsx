@@ -224,7 +224,15 @@ export function BiometricImportModal({ onClose }: { onClose: () => void }) {
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-export function ShiftModal({ shift, onClose }: { shift?: ShiftRow; onClose: () => void }) {
+export function ShiftModal({
+  shift,
+  onSaved,
+  onClose,
+}: {
+  shift?: ShiftRow;
+  onSaved?: (recalculated?: number) => void;
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
   const [code, setCode] = useState(shift?.code ?? '');
   const [name, setName] = useState(shift?.name ?? '');
@@ -251,11 +259,14 @@ export function ShiftModal({ shift, onClose }: { shift?: ShiftRow; onClose: () =
         isRotating,
         isActive,
       };
-      if (shift) await api.patch(`/leave-attendance/shifts/${shift.id}`, payload);
-      else await api.post('/leave-attendance/shifts', payload);
+      if (shift) {
+        return (await api.patch<{ recalculated?: number }>(`/leave-attendance/shifts/${shift.id}`, payload)).data;
+      }
+      return (await api.post<{ recalculated?: number }>('/leave-attendance/shifts', payload)).data;
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       invalidateLeaveSuite(qc);
+      onSaved?.(res?.recalculated);
       onClose();
     },
   });
@@ -329,6 +340,13 @@ export function ShiftModal({ shift, onClose }: { shift?: ShiftRow; onClose: () =
             <span>Active</span>
           </label>
         </div>
+        {shift && (
+          <div className="full">
+            <Alert kind="info">
+              Saving changes to start/end time, grace, break, or weekly off days automatically recalculates existing employee attendance statuses, late/early minutes, work hours, and overtime.
+            </Alert>
+          </div>
+        )}
         {mut.isError && (
           <div className="full">
             <Alert>{errorMessage(mut.error)}</Alert>
@@ -343,11 +361,13 @@ export function BulkAssignShiftModal({
   shifts,
   departments,
   employees,
+  onSaved,
   onClose,
 }: {
   shifts: ShiftRow[];
   departments: Department[];
   employees: EmployeeRow[];
+  onSaved?: (res: { assigned: number; recalculated?: number }) => void;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
@@ -360,16 +380,19 @@ export function BulkAssignShiftModal({
 
   const mut = useMutation({
     mutationFn: async () =>
-      api.post('/leave-attendance/shift-assignments/bulk', {
-        shiftId,
-        departmentId: departmentId || undefined,
-        employeeIds: selectedIds.length ? selectedIds : undefined,
-        effectiveFrom,
-        effectiveTo: effectiveTo || undefined,
-        remarks: remarks.trim() || undefined,
-      }),
-    onSuccess: () => {
+      (
+        await api.post<{ assigned: number; recalculated?: number }>('/leave-attendance/shift-assignments/bulk', {
+          shiftId,
+          departmentId: departmentId || undefined,
+          employeeIds: selectedIds.length ? selectedIds : undefined,
+          effectiveFrom,
+          effectiveTo: effectiveTo || undefined,
+          remarks: remarks.trim() || undefined,
+        })
+      ).data,
+    onSuccess: (res) => {
       invalidateLeaveSuite(qc);
+      onSaved?.(res);
       onClose();
     },
   });
@@ -744,7 +767,15 @@ export function ProvisionBalancesModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-export function OvertimeRuleModal({ rule, onClose }: { rule?: OvertimeRuleRow; onClose: () => void }) {
+export function OvertimeRuleModal({
+  rule,
+  onSaved,
+  onClose,
+}: {
+  rule?: OvertimeRuleRow;
+  onSaved?: (recalculated?: number) => void;
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
   const [name, setName] = useState(rule?.name ?? '');
   const [employmentType, setEmploymentType] = useState(rule?.employmentType ?? '');
@@ -776,11 +807,14 @@ export function OvertimeRuleModal({ rule, onClose }: { rule?: OvertimeRuleRow; o
         autoCalculate,
         isActive: true,
       };
-      if (rule) await api.patch(`/leave-attendance/overtime-rules/${rule.id}`, payload);
-      else await api.post('/leave-attendance/overtime-rules', payload);
+      if (rule) {
+        return (await api.patch<{ recalculated?: number }>(`/leave-attendance/overtime-rules/${rule.id}`, payload)).data;
+      }
+      return (await api.post<{ recalculated?: number }>('/leave-attendance/overtime-rules', payload)).data;
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       invalidateLeaveSuite(qc);
+      onSaved?.(res?.recalculated);
       onClose();
     },
   });

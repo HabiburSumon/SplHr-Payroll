@@ -203,4 +203,32 @@ export class UsersService {
   async revokeAllSessions(userId: string) {
     await this.tokens.update({ userId, revokedAt: IsNull() }, { revokedAt: new Date() });
   }
+
+  async remove(id: string, actor: AuthUser, meta: RequestMeta) {
+    if (id === actor.id) throw new BadRequestException('You cannot delete your own account');
+    const user = await this.users.findOne({ where: { id }, relations: { roles: true } });
+    if (!user) throw new NotFoundException('User not found');
+    const wasSuperAdmin = user.roles.some((r) => r.name === SUPER_ADMIN);
+    if (wasSuperAdmin) await this.assertNotLastSuperAdmin(id);
+
+    const before = { email: user.email, status: user.status, employeeId: user.employeeId, roles: user.roles.map((r) => r.name).sort().join(',') };
+
+    try {
+      await this.users.manager.transaction(async (m) => {
+        await m.query(`DELETE FROM refresh_tokens WHERE user_id = $1`, [id]);
+        await m.query(`DELETE FROM user_roles WHERE user_id = $1`, [id]);
+        await m.query(`DELETE FROM notifications WHERE user_id = $1`, [id]);
+        await m.query(`DELETE FROM approval_delegations WHERE delegator_user_id = $1 OR delegate_user_id = $1`, [id]);
+        await m.delete(User, id);
+      });
+    } catch (e: unknown) {
+      const code = (e as { code?: string; driverError?: { code?: string } })?.code ?? (e as { driverError?: { code?: string } })?.driverError?.code;
+      if (code === '23503') {
+        throw new ConflictException('Cannot delete this user because linked records reference it. Deactivate the account instead.');
+      }
+      throw e;
+    }
+
+    await this.audit.log({ action: 'user.delete', actor, entity: 'user', entityId: id, before, meta });
+  }
 }

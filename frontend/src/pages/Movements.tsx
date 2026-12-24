@@ -90,14 +90,16 @@ export default function Movements() {
         )}
       </PageHeader>
 
-      <Tabs
-        tabs={[
-          { id: 'logs' as const, label: 'Movement Logs & Conveyance' },
-          // { id: 'rules' as const, label: 'Transport Policy Rules' },
-        ]}
-        value={tab}
-        onChange={setTab}
-      />
+      {isOrgUser && (
+        <Tabs
+          tabs={[
+            { id: 'logs' as const, label: 'Movement Logs & Conveyance' },
+            { id: 'rules' as const, label: 'Transport Policy Rules' },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
+      )}
 
       {tab === 'logs' && (
         <>
@@ -302,7 +304,18 @@ export default function Movements() {
                             <strong>{log.employeeName}</strong>
                             <span className="muted small mono">({log.employeeNo})</span>
                             <Badge tone="teal">{log.projectName}</Badge>
-                            <Badge tone="green">BDT {log.totalAmount.toFixed(2)}</Badge>
+                            {(() => {
+                              const hasFixed = log.entries.some((e) => e.isFixedConveyance);
+                              const allFixed = log.entries.length > 0 && log.entries.every((e) => e.isFixedConveyance);
+                              if (allFixed && log.totalAmount === 0) {
+                                return <Badge tone="teal">Fixed</Badge>;
+                              }
+                              return (
+                                <Badge tone="green">
+                                  BDT {log.totalAmount.toFixed(2)}{hasFixed ? ' + Fixed' : ''}
+                                </Badge>
+                              );
+                            })()}
                           </div>
                           <div className="muted small">
                             {formatDate(log.logDate)} · {log.designation} · {log.department}
@@ -366,7 +379,9 @@ export default function Movements() {
                                   )}
                                   {!e.deviationNote && !e.attachmentUrl && '—'}
                                 </td>
-                                <td className="right mono">{e.amount.toFixed(2)}</td>
+                                <td className="right mono">
+                                  {e.isFixedConveyance ? <Badge tone="teal">Fixed</Badge> : e.amount.toFixed(2)}
+                                </td>
                               </tr>
                             ))}
                           </tbody>
@@ -388,7 +403,7 @@ export default function Movements() {
         </>
       )}
 
-      {tab === 'rules' && <TransportRulesTab canEdit={canEditPolicy} />}
+      {tab === 'rules' && isOrgUser && <TransportRulesTab canEdit={canEditPolicy} />}
 
       {formModal?.open && (
         <MovementFormModal

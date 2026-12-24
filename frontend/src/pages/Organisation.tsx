@@ -10,8 +10,8 @@ export default function Organisation() {
   const [tab, setTab] = useState<'biz' | 'kpi'>('biz');
   return (
     <>
-      <PageHeader title="Organisation" sub="Business concerns in the group, their units, and the KPI targets used by every tracker." />
-      <Tabs tabs={[{ id: 'biz', label: 'Businesses & units' }, { id: 'kpi', label: 'KPI targets' }]} value={tab} onChange={setTab} />
+      <PageHeader title="Organisation" sub="Business concerns in the group and the KPI targets used by every tracker." />
+      <Tabs tabs={[{ id: 'biz', label: 'Businesses' }, { id: 'kpi', label: 'KPI targets' }]} value={tab} onChange={setTab} />
       {tab === 'biz' ? <Businesses /> : <Targets />}
     </>
   );
@@ -21,7 +21,7 @@ function Businesses() {
   const { can } = useAuth();
   const write = can('org:write');
   const q = useQuery({ queryKey: ['businesses', 'all'], queryFn: async () => (await api.get<Business[]>('/businesses', { params: { includeInactive: true } })).data });
-  const [modal, setModal] = useState<{ kind: 'biz'; b?: Business } | { kind: 'unit'; b: Business; u?: Business['units'][number] } | null>(null);
+  const [modal, setModal] = useState<{ kind: 'biz'; b?: Business } | null>(null);
   if (q.isLoading) return <Loading />;
   if (q.isError) return <Alert>{errorMessage(q.error)}</Alert>;
   return (
@@ -29,7 +29,7 @@ function Businesses() {
       <div className="actions" style={{ justifyContent: 'flex-end', marginBottom: 14 }}>
         {write && <button className="btn primary" onClick={() => setModal({ kind: 'biz' })}>Add business</button>}
       </div>
-      {q.data!.length === 0 ? <div className="card"><Empty>No businesses yet. Add the companies of your group (for example STBL, Unisoft, 1000Fix).</Empty></div> : (
+      {q.data!.length === 0 ? <div className="card"><Empty>No businesses yet. Add the companies of your group (for example SPL).</Empty></div> : (
         <div className="grid">
           {q.data!.map((b) => (
             <section key={b.id} className="card card-pad" style={b.isActive ? undefined : { opacity: 0.65 }}>
@@ -40,25 +40,15 @@ function Businesses() {
                 </div>
                 {write && (
                   <div className="actions">
-                    <button className="btn sm" onClick={() => setModal({ kind: 'unit', b })}>Add unit</button>
                     <button className="btn sm" onClick={() => setModal({ kind: 'biz', b })}>Edit</button>
                   </div>
                 )}
-              </div>
-              <div style={{ marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {b.units.length === 0 && <span className="muted small">No units</span>}
-                {b.units.map((u) => (
-                  <button key={u.id} className="btn sm" disabled={!write} onClick={() => setModal({ kind: 'unit', b, u })} style={u.isActive ? undefined : { opacity: 0.6 }}>
-                    {u.name}{!u.isActive ? ' (inactive)' : ''}
-                  </button>
-                ))}
               </div>
             </section>
           ))}
         </div>
       )}
       {modal?.kind === 'biz' && <BusinessModal b={modal.b} onClose={() => setModal(null)} />}
-      {modal?.kind === 'unit' && <UnitModal b={modal.b} u={modal.u} onClose={() => setModal(null)} />}
     </>
   );
 }
@@ -77,30 +67,9 @@ function BusinessModal({ b, onClose }: { b?: Business; onClose: () => void }) {
     <Modal title={b ? `Edit ${b.name}` : 'Add business'} onClose={onClose}
       footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" form="biz-form" type="submit" disabled={save.isPending || !name || (!b && !code)}>Save</button></>}>
       <form id="biz-form" className="form-grid" onSubmit={submit}>
-        <div className="field"><label htmlFor="bcode">Code *</label><input id="bcode" value={code} disabled={!!b} maxLength={10} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="STBL" /><span className="hint">2–10 letters or digits. Becomes the employee ID prefix and cannot change later.</span></div>
+        <div className="field"><label htmlFor="bcode">Code *</label><input id="bcode" value={code} disabled={!!b} maxLength={10} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="SPL" /><span className="hint">2–10 letters or digits. Becomes the employee ID prefix and cannot change later.</span></div>
         <div className="field"><label htmlFor="bname">Name *</label><input id="bname" value={name} onChange={(e) => setName(e.target.value)} /></div>
         {b && <label className="check full"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active</label>}
-      </form>
-      {save.isError && <div style={{ marginTop: 12 }}><Alert>{errorMessage(save.error)}</Alert></div>}
-    </Modal>
-  );
-}
-
-function UnitModal({ b, u, onClose }: { b: Business; u?: Business['units'][number]; onClose: () => void }) {
-  const qc = useQueryClient();
-  const [name, setName] = useState(u?.name ?? '');
-  const [active, setActive] = useState(u?.isActive ?? true);
-  const save = useMutation({
-    mutationFn: async () => (u ? api.patch(`/units/${u.id}`, { name, isActive: active }) : api.post(`/businesses/${b.id}/units`, { name })),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['businesses'] }); onClose(); },
-  });
-  const submit = (e: FormEvent) => { e.preventDefault(); save.mutate(); };
-  return (
-    <Modal title={u ? `Edit unit of ${b.name}` : `Add unit to ${b.name}`} onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" form="unit-form" type="submit" disabled={save.isPending || name.length < 2}>Save</button></>}>
-      <form id="unit-form" className="grid" onSubmit={submit}>
-        <div className="field"><label htmlFor="uname">Unit name *</label><input id="uname" value={name} onChange={(e) => setName(e.target.value)} /></div>
-        {u && <label className="check"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active</label>}
       </form>
       {save.isError && <div style={{ marginTop: 12 }}><Alert>{errorMessage(save.error)}</Alert></div>}
     </Modal>

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, ReqMeta, RequirePermissions } from '../../common/decorators';
 import { AuthUser, RequestMeta } from '../../common/types';
@@ -52,5 +52,12 @@ export class UsersController {
   @RequirePermissions('user:write')
   unlock(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() actor: AuthUser, @ReqMeta() meta: RequestMeta) {
     return this.users.unlock(id, actor, meta);
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  @RequirePermissions('user:delete')
+  async remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() actor: AuthUser, @ReqMeta() meta: RequestMeta) {
+    await this.users.remove(id, actor, meta);
   }
 }

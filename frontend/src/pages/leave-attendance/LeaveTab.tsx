@@ -17,9 +17,9 @@ import { LeaveTypeConfigModal, ProvisionBalancesModal } from './OperationsModals
 import {
   currentYear,
   invalidateLeaveSuite,
-  LEAVE_STATUS_TONE,
+  LeaveApprovalStatusCell,
   LeaveRequestModal,
-  ReviewDecisionModal,
+  LeaveReviewModal,
   todayIso,
 } from './shared';
 
@@ -44,11 +44,15 @@ export default function LeaveTab({
   isManagerOrHr,
   canApproveLeave,
   canWriteLeave,
+  isAdmin = false,
+  currentUserId = '',
 }: {
   hasEmployee: boolean;
   isManagerOrHr: boolean;
   canApproveLeave: boolean;
   canWriteLeave: boolean;
+  isAdmin?: boolean;
+  currentUserId?: string;
 }) {
   const qc = useQueryClient();
   const [view, setView] = useState<LeaveView>(hasEmployee ? 'my' : 'approvals');
@@ -64,7 +68,7 @@ export default function LeaveTab({
   const [applyModal, setApplyModal] = useState<{ mode: 'self' | 'admin' | 'edit'; req?: LeaveRequest } | null>(null);
   const [cancelTarget, setCancelTarget] = useState<LeaveRequest | null>(null);
   const [delegModalOpen, setDelegModalOpen] = useState(false);
-  const [review, setReview] = useState<{ title: string; summary: string; endpoint: string } | null>(null);
+  const [reviewReq, setReviewReq] = useState<{ req: LeaveRequest; isDelegated?: boolean } | null>(null);
   const [ltcModal, setLtcModal] = useState<{ open: boolean; cfg?: LeaveTypeConfig } | null>(null);
   const [provOpen, setProvOpen] = useState(false);
 
@@ -234,29 +238,34 @@ export default function LeaveTab({
                       <th>Type</th>
                       <th>Dates</th>
                       <th className="right">Days</th>
-                      <th>Stage</th>
-                      <th>Status</th>
+                      <th>Approval Status</th>
                       <th>Attachment</th>
                       <th>Reason / Note</th>
                       <th />
                     </tr>
                   </thead>
                   <tbody>
-                    {myRequestsQ.data.data.map((r) => (
+                    {myRequestsQ.data.data.map((r) => {
+                      const reqDays = r.requestedDays ?? r.days;
+                      const modified = Number(r.days) !== Number(reqDays);
+                      return (
                       <tr key={r.id}>
                         <td>
                           {r.typeLabel}
                           {r.isHalfDay && <div className="muted small">{label(r.halfDayPeriod)}</div>}
                         </td>
                         <td className="mono">
-                          {formatDate(r.fromDate)} – {formatDate(r.toDate)}
+                          {formatDate(r.approvedFromDate ?? r.fromDate)} – {formatDate(r.approvedToDate ?? r.toDate)}
+                          {(r.approvedFromDate && r.approvedFromDate !== r.fromDate) || (r.approvedToDate && r.approvedToDate !== r.toDate) ? (
+                            <div className="muted small">Req: {formatDate(r.fromDate)} – {formatDate(r.toDate)}</div>
+                          ) : null}
                         </td>
-                        <td className="right mono">{r.days}</td>
-                        <td className="mono small">
-                          L{r.approvalLevel}/{r.requiredLevels}
+                        <td className="right mono">
+                          <strong>{r.days}</strong>
+                          {modified && <div className="muted small">of {reqDays} req.</div>}
                         </td>
                         <td>
-                          <Badge tone={LEAVE_STATUS_TONE[r.status]}>{label(r.status)}</Badge>
+                          <LeaveApprovalStatusCell r={r} />
                         </td>
                         <td>
                           {r.attachmentUrl ? (
@@ -269,10 +278,12 @@ export default function LeaveTab({
                         </td>
                         <td className="small">
                           {r.reason ?? '—'}
+                          {r.l1Note && <div className="muted">1st Note: {r.l1Note}</div>}
+                          {r.l2Note && <div className="muted">2nd Note: {r.l2Note}</div>}
                           {r.rejectionReason && <div className="err">Rejected: {r.rejectionReason}</div>}
                         </td>
                         <td className="right actions">
-                          {r.status === 'pending' && (
+                          {r.status === 'pending' && !r.l1ApprovedBy && (
                             <button type="button" className="btn sm" onClick={() => setApplyModal({ mode: 'edit', req: r })}>
                               Edit
                             </button>
@@ -284,7 +295,7 @@ export default function LeaveTab({
                           )}
                         </td>
                       </tr>
-                    ))}
+                    );})}
                   </tbody>
                 </table>
               </div>
@@ -331,15 +342,9 @@ export default function LeaveTab({
                           <button
                             type="button"
                             className="btn sm primary"
-                            onClick={() =>
-                              setReview({
-                                title: 'Review Delegated Leave',
-                                summary: `${r.employeeName} · ${r.typeLabel} (${formatDate(r.fromDate)} – ${formatDate(r.toDate)}, ${r.days} days)`,
-                                endpoint: `/leave-attendance/leave-requests/${r.id}/decision`,
-                              })
-                            }
+                            onClick={() => setReviewReq({ req: r, isDelegated: true })}
                           >
-                            Review
+                            Review (1/2)
                           </button>
                         </td>
                       </tr>
@@ -393,14 +398,19 @@ export default function LeaveTab({
                         <th>Type</th>
                         <th>Dates</th>
                         <th className="right">Days</th>
-                        <th>Stage</th>
-                        <th>Status</th>
-                        <th>Reason</th>
+                        <th>Approval Status</th>
+                        <th>Reason / Note</th>
                         <th />
                       </tr>
                     </thead>
                     <tbody>
-                      {orgLeavesQ.data.data.map((r) => (
+                      {orgLeavesQ.data.data.map((r) => {
+                        const reqDays = r.requestedDays ?? r.days;
+                        const modified = Number(r.days) !== Number(reqDays);
+                        const isStage2 = r.status === 'pending' && !!r.l1ApprovedBy;
+                        const canActStage1 = !isStage2 && r.status === 'pending' && (canApproveLeave || isAdmin);
+                        const canActStage2 = isStage2 && r.status === 'pending' && (canApproveLeave || isAdmin) && r.l1ApprovedBy !== currentUserId;
+                        return (
                         <tr key={r.id}>
                           <td>
                             {r.employeeName} <div className="muted small mono">{r.employeeNo}</div>
@@ -408,31 +418,47 @@ export default function LeaveTab({
                           <td>{r.department ?? '—'}</td>
                           <td>{r.typeLabel}</td>
                           <td className="mono">
-                            {formatDate(r.fromDate)} – {formatDate(r.toDate)}
+                            {formatDate(r.approvedFromDate ?? r.fromDate)} – {formatDate(r.approvedToDate ?? r.toDate)}
+                            {(r.approvedFromDate && r.approvedFromDate !== r.fromDate) || (r.approvedToDate && r.approvedToDate !== r.toDate) ? (
+                              <div className="muted small">Req: {formatDate(r.fromDate)} – {formatDate(r.toDate)}</div>
+                            ) : null}
                           </td>
-                          <td className="right mono">{r.days}</td>
-                          <td className="mono small">
-                            L{r.approvalLevel}/{r.requiredLevels}
+                          <td className="right mono">
+                            <strong>{r.days}</strong>
+                            {modified && <div className="muted small">of {reqDays} req.</div>}
                           </td>
                           <td>
-                            <Badge tone={LEAVE_STATUS_TONE[r.status]}>{label(r.status)}</Badge>
+                            <LeaveApprovalStatusCell r={r} />
                           </td>
-                          <td className="small">{r.reason ?? '—'}</td>
+                          <td className="small">
+                            {r.reason ?? '—'}
+                            {r.l1Note && <div className="muted">HR/Mgr: {r.l1Note}</div>}
+                            {r.l2Note && <div className="muted">Admin: {r.l2Note}</div>}
+                            {r.rejectionReason && <div className="err">Rejected: {r.rejectionReason}</div>}
+                          </td>
                           <td className="right actions">
-                            {canApproveLeave && r.status === 'pending' && (
+                            {canActStage1 && (
                               <button
                                 type="button"
                                 className="btn sm primary"
-                                onClick={() =>
-                                  setReview({
-                                    title: `Review Leave (Stage ${r.approvalLevel + 1}/${r.requiredLevels})`,
-                                    summary: `${r.employeeName} · ${r.typeLabel} (${formatDate(r.fromDate)} – ${formatDate(r.toDate)}, ${r.days} days)`,
-                                    endpoint: `/leave-attendance/leave-requests/${r.id}/decision`,
-                                  })
-                                }
+                                onClick={() => setReviewReq({ req: r })}
                               >
-                                Review
+                                Approve (1/2)
                               </button>
+                            )}
+                            {canActStage2 && (
+                              <button
+                                type="button"
+                                className="btn sm primary"
+                                onClick={() => setReviewReq({ req: r })}
+                              >
+                                Final Approve (2/2)
+                              </button>
+                            )}
+                            {isStage2 && !canActStage2 && (
+                              <span className="muted small">
+                                {r.l1ApprovedBy === currentUserId ? 'Waiting 2nd approver' : 'Awaiting 2nd approval'}
+                              </span>
                             )}
                             {canWriteLeave && (r.status === 'pending' || r.status === 'approved') && (
                               <button type="button" className="btn sm danger" onClick={() => setCancelTarget(r)}>
@@ -441,7 +467,7 @@ export default function LeaveTab({
                             )}
                           </td>
                         </tr>
-                      ))}
+                      );})}
                     </tbody>
                   </table>
                 </div>
@@ -698,13 +724,11 @@ export default function LeaveTab({
         />
       )}
 
-      {review && (
-        <ReviewDecisionModal
-          title={review.title}
-          summary={review.summary}
-          endpoint={review.endpoint}
-          decisionField="rejectionReason"
-          onClose={() => setReview(null)}
+      {reviewReq && (
+        <LeaveReviewModal
+          request={reviewReq.req}
+          isDelegated={reviewReq.isDelegated}
+          onClose={() => setReviewReq(null)}
         />
       )}
 

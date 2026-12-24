@@ -69,12 +69,16 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: 
 export async function download(path: string, params: Record<string, unknown>, filename: string) {
   const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v !== undefined && v !== null));
   const res = await api.get(path, { responseType: 'blob', params: clean });
-  const url = URL.createObjectURL(res.data as Blob);
+  const blob = res.data instanceof Blob ? res.data : new Blob([res.data as BlobPart]);
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function ExportButton({ path, params, filename, label = 'Export to Excel' }: { path: string; params: Record<string, unknown>; filename: string; label?: string }) {

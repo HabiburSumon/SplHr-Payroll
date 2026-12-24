@@ -47,6 +47,7 @@ export interface DepartmentEmployeeRow {
   lastName: string | null;
   workEmail: string | null;
   phone: string | null;
+  secondaryPhone?: string | null;
   photoUrl: string | null;
   status: EmployeeStatus;
   employmentType: EmploymentType;
@@ -82,6 +83,7 @@ export interface EmployeeRow {
   lastName: string | null;
   workEmail: string | null;
   phone: string | null;
+  secondaryPhone?: string | null;
   status: EmployeeStatus;
   employmentType: EmploymentType;
   joiningDate: string;
@@ -115,6 +117,9 @@ export interface EmployeeDetail extends EmployeeRow {
   dateOfBirth: string | null;
   gender: 'male' | 'female' | 'other' | null;
   bloodGroup: string | null;
+  religion?: string | null;
+  maritalStatus?: 'single' | 'married' | null;
+  spouseName?: string | null;
   nid: string | null;
   bankAccountNumber: string | null;
   sensitiveVisible: boolean;
@@ -128,6 +133,12 @@ export interface EmployeeDetail extends EmployeeRow {
   bankName: string | null;
   bankBranch: string | null;
   bankAccountName: string | null;
+  routingBranchCode?: string | null;
+  pfEnabled?: boolean;
+  defaultSalary?: number;
+  defaultCashAmount?: number;
+  defaultIncomeTax?: number;
+  projectLocation?: string | null;
   probationEndDate: string | null;
   confirmationDate: string | null;
   workLocation: string | null;
@@ -197,6 +208,66 @@ export interface ImportReport {
   valid: number;
   created: number;
   errors: { row: number; messages: string[] }[];
+}
+
+export interface DocxProjectMappingSuggestion {
+  sourceName: string;
+  suggestedText: string | null;
+  rowCount: number;
+  matchedDepartmentId: string | null;
+  matchedDepartmentName: string | null;
+}
+
+export interface DocxPreviewRow {
+  rowNumber: number;
+  projectName: string;
+  projectSuggestion: string | null;
+  slNo: string;
+  employeeNo: string;
+  name: string;
+  firstName: string;
+  lastName: string | null;
+  designation: string;
+  designationSuggestion: string | null;
+  phoneRaw: string;
+  phone: string | null;
+  phoneValid: boolean;
+  secondaryPhoneRaw: string | null;
+  secondaryPhone: string | null;
+  secondaryPhoneValid: boolean | null;
+  secondaryPhoneRow: number | null;
+  remarks: string | null;
+  warnings: string[];
+  errors: string[];
+  action: 'new' | 'update' | 'warning';
+  existingEmployeeId: string | null;
+  existingEmployeeName: string | null;
+}
+
+export interface DocxPreviewReport {
+  fileName: string;
+  bannerLines: string[];
+  headersDetected: string[];
+  summary: {
+    totalRows: number;
+    employeesCount: number;
+    newCount: number;
+    updateCount: number;
+    secondaryMergedCount: number;
+    warningCount: number;
+    invalidCount: number;
+  };
+  projects: DocxProjectMappingSuggestion[];
+  rows: DocxPreviewRow[];
+}
+
+export interface DocxCommitReport {
+  imported: number;
+  updated: number;
+  skipped: number;
+  mergedContacts: number;
+  createdDepartments: string[];
+  errors: { row: number; employeeNo: string; message: string }[];
 }
 
 // ------------------------------------------------------------- phase 2
@@ -398,16 +469,32 @@ export interface LeaveRequest {
   fromDate: string;
   toDate: string;
   days: number;
+  requestedDays?: number | null;
+  approvedFromDate?: string | null;
+  approvedToDate?: string | null;
   isHalfDay: boolean;
   halfDayPeriod: 'first_half' | 'second_half' | null;
   attachmentUrl: string | null;
   status: LeaveStatus;
   approvalLevel: number;
   requiredLevels: number;
+  l1ApprovedBy?: string | null;
+  l1ApprovedByName?: string | null;
+  l1ApprovedAt?: string | null;
+  l1ApprovedDays?: number | null;
+  l1Note?: string | null;
+  l2ApprovedBy?: string | null;
+  l2ApprovedByName?: string | null;
+  l2ApprovedAt?: string | null;
+  l2Note?: string | null;
   reason: string | null;
   approvedBy: string | null;
+  approvedByName?: string | null;
   approvedAt: string | null;
+  rejectedBy?: string | null;
+  rejectedByName?: string | null;
   rejectionReason: string | null;
+  approvalStageLabel?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -482,6 +569,10 @@ export interface AttendanceSummaryRow {
   department: string | null;
   designation: string | null;
   workingDays: number;
+  monthDivisor?: number;
+  totalCash?: number;
+  totalBank?: number;
+  totalPfContribution?: number;
   present: number;
   absent: number;
   late: number;
@@ -635,7 +726,8 @@ export type NotificationCategory =
   | 'department'
   | 'recruitment'
   | 'leave'
-  | 'attendance';
+  | 'attendance'
+  | 'payroll';
 
 export interface NotificationRow {
   id: string;
@@ -683,6 +775,7 @@ export interface MovementEntryRow {
   purpose: string;
   transportModes: string[];
   officeVehicleUsed: boolean;
+  isFixedConveyance?: boolean;
   deviationNote: string | null;
   amount: number;
   attachmentUrl: string | null;
@@ -741,4 +834,240 @@ export interface MovementSummaryResponse {
   period: string;
   grandTotal: number;
   rows: MovementSummaryRow[];
+}
+
+// ------------------------------------------------------------- payroll
+export type PayComponentCategory = 'earning' | 'deduction';
+export type PayCalcType = 'fixed' | 'percentage';
+export type PercentBase = 'basic' | 'gross';
+export type PaymentMethod = 'bank_transfer' | 'cash' | 'cheque' | 'mobile_banking';
+export type PayRunStatus = 'draft' | 'under_review' | 'approved' | 'paid' | 'locked';
+
+export interface PayrollSettings {
+  id: number;
+  monthDivisor: number;
+  basicPercent: number;
+  houseRentPercent: number;
+  medicalPercent: number;
+  pfPercent: number;
+  beftnTxCode: string;
+}
+
+export interface PayComponent {
+  id: string;
+  code: string;
+  name: string;
+  category: PayComponentCategory;
+  calcType: PayCalcType;
+  defaultValue: number;
+  percentBase: PercentBase | null;
+  isTaxable: boolean;
+  isSystem: boolean;
+  sortOrder: number;
+  isActive: boolean;
+  description: string | null;
+}
+
+export interface GradeSalaryScale {
+  id: string;
+  gradeId: string;
+  defaultGross: number;
+  basicPercent: number;
+  houseRentPercent: number;
+  medicalPercent: number;
+  conveyanceFixed: number;
+  pfPercent: number;
+  taxPercent: number;
+  notes: string | null;
+}
+
+export interface GradeSalaryScaleRow {
+  grade: Grade;
+  scale: GradeSalaryScale | null;
+}
+
+export interface SalaryStructureItem {
+  id: string;
+  componentId: string;
+  code: string;
+  name: string;
+  category: PayComponentCategory;
+  calcType: PayCalcType;
+  rateOrAmount: number;
+  percentBase: PercentBase | null;
+  computedAmount: number;
+  isTaxable: boolean;
+  sortOrder: number;
+}
+
+export interface SalaryStructure {
+  id: string;
+  employeeId: string;
+  grossSalary: number;
+  basicSalary: number;
+  totalAllowances: number;
+  totalDeductions: number;
+  netSalary: number;
+  paymentMethod: PaymentMethod;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  isActive: boolean;
+  notes: string | null;
+  items: SalaryStructureItem[];
+}
+
+export interface SalaryStructureEmployeeRow {
+  employee: {
+    id: string;
+    employeeNo: string;
+    name: string;
+    email: string | null;
+    status: EmployeeStatus;
+    employmentType: EmploymentType;
+    defaultSalary?: number;
+    defaultCashAmount?: number;
+    defaultIncomeTax?: number;
+    pfEnabled?: boolean;
+    business: { id: string; code: string; name: string } | null;
+    department: { id: string; name: string } | null;
+    designation: { id: string; name: string } | null;
+    grade: { id: string; code: string; name: string } | null;
+  };
+  structure: SalaryStructure | null;
+}
+
+export interface PayslipItem {
+  id?: string;
+  componentId: string | null;
+  code: string;
+  name: string;
+  category: PayComponentCategory;
+  amount: number;
+  isTaxable: boolean;
+  isAdjustment?: boolean;
+  source?: string;
+  note?: string | null;
+  sortOrder?: number;
+}
+
+export interface Payslip {
+  id: string;
+  payslipNo: string;
+  payRunId: string;
+  payRunNo: string;
+  employeeId: string;
+  snapshot: {
+    employeeNo: string;
+    name: string;
+    email: string | null;
+    business: string | null;
+    businessCode: string | null;
+    department: string | null;
+    designation: string | null;
+    grade: string | null;
+    employmentType: EmploymentType;
+    employeeStatus: EmployeeStatus;
+    joiningDate: string;
+    bankName: string | null;
+    bankBranch: string | null;
+    bankAccountName: string | null;
+    bankAccountMasked: string | null;
+  };
+  month: string;
+  monthLabel: string;
+  workingDays: number;
+  monthDivisor?: number;
+  totalCash?: number;
+  totalBank?: number;
+  totalPfContribution?: number;
+  presentDays: number;
+  weekendHolidayDays?: number;
+  leaveEnjoyDays?: number;
+  payableDays?: number;
+  unpaidLeaveDays: number;
+  absentDays: number;
+  lateDays: number;
+  overtimeHours: number;
+  conveyanceAmount: number;
+  salary?: number;
+  splAllowance?: number;
+  basicAmount?: number;
+  houseRentAmount?: number;
+  medicalAmount?: number;
+  arrearAmount?: number;
+  othersAmount?: number;
+  pfEnabled?: boolean;
+  pfEmployee?: number;
+  pfEmployerContribution?: number;
+  loanAdvance?: number;
+  incomeTax?: number;
+  administrativeDeduction?: number;
+  cashAmount?: number;
+  bankAmount?: number;
+  mobileBill?: number;
+  grossEarnings: number;
+  totalDeductions: number;
+  netPay: number;
+  amountInWords: string;
+  paymentMethod: PaymentMethod;
+  paymentMethodLabel: string;
+  paymentDate: string | null;
+  payStatus: PayRunStatus;
+  payStatusLabel: string;
+  isFinalSettlement: boolean;
+  flags: string[];
+  notes: string | null;
+  earnings: PayslipItem[];
+  deductions: PayslipItem[];
+  items: PayslipItem[];
+  createdAt: string;
+}
+
+export type PayrollSheetType = 'project_wise' | 'beftn' | 'cash';
+
+export interface PayRun {
+  id: string;
+  runNo: string;
+  month: string;
+  businessId: string | null;
+  business: { id: string; code: string; name: string } | null;
+  departmentId: string | null;
+  department: { id: string; name: string } | null;
+  status: PayRunStatus;
+  paymentDate: string | null;
+  workingDays: number;
+  monthDivisor?: number;
+  totalCash?: number;
+  totalBank?: number;
+  totalPfContribution?: number;
+  includeOnNotice: boolean;
+  includeSeparatedSettlement: boolean;
+  includeConveyance: boolean;
+  conveyanceTaxable: boolean;
+  employeeCount: number;
+  totalGross: number;
+  totalDeductions: number;
+  totalNet: number;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+  payslips?: Payslip[];
+}
+
+export interface PayrollOverview {
+  activeEmployees: number;
+  assignedStructures: number;
+  componentCount: number;
+  monthlyCommittedGross: number;
+  monthlyCommittedNet: number;
+  pendingRuns: number;
+  latestRun: PayRun | null;
+}
+
+export interface PayrollImportReport {
+  dryRun: boolean;
+  total: number;
+  valid: number;
+  applied: number;
+  errors: { row: number; messages: string[] }[];
 }

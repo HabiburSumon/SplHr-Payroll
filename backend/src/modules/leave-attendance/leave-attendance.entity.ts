@@ -40,6 +40,15 @@ export class LeaveRequest {
   @Column({ name: 'days', type: 'numeric', precision: 5, scale: 2, transformer: numCol })
   days: number;
 
+  @Column({ name: 'requested_days', type: 'numeric', precision: 5, scale: 2, nullable: true, transformer: { to: (v: number | null) => v, from: (v: string | null) => (v === null ? null : Number(v)) } })
+  requestedDays: number | null;
+
+  @Column({ name: 'approved_from_date', type: 'date', nullable: true })
+  approvedFromDate: string | null;
+
+  @Column({ name: 'approved_to_date', type: 'date', nullable: true })
+  approvedToDate: string | null;
+
   @Column({ name: 'is_half_day', type: 'boolean', default: false })
   isHalfDay: boolean;
 
@@ -52,7 +61,7 @@ export class LeaveRequest {
   @Column({ name: 'status', type: 'varchar', length: 15, default: LeaveStatus.PENDING })
   status: LeaveStatus;
 
-  @Column({ name: 'approval_level', type: 'int', default: 1 })
+  @Column({ name: 'approval_level', type: 'int', default: 0 })
   approvalLevel: number;
 
   @Column({ name: 'required_levels', type: 'int', default: 2 })
@@ -64,11 +73,20 @@ export class LeaveRequest {
   @Column({ name: 'l1_approved_at', type: 'timestamptz', nullable: true })
   l1ApprovedAt: Date | null;
 
+  @Column({ name: 'l1_approved_days', type: 'numeric', precision: 5, scale: 2, nullable: true, transformer: { to: (v: number | null) => v, from: (v: string | null) => (v === null ? null : Number(v)) } })
+  l1ApprovedDays: number | null;
+
+  @Column({ name: 'l1_note', type: 'text', nullable: true })
+  l1Note: string | null;
+
   @Column({ name: 'l2_approved_by', type: 'uuid', nullable: true })
   l2ApprovedBy: string | null;
 
   @Column({ name: 'l2_approved_at', type: 'timestamptz', nullable: true })
   l2ApprovedAt: Date | null;
+
+  @Column({ name: 'l2_note', type: 'text', nullable: true })
+  l2Note: string | null;
 
   @Column({ name: 'reason', type: 'text', nullable: true })
   reason: string | null;
@@ -78,6 +96,9 @@ export class LeaveRequest {
 
   @Column({ name: 'approved_at', type: 'timestamptz', nullable: true })
   approvedAt: Date | null;
+
+  @Column({ name: 'rejected_by', type: 'uuid', nullable: true })
+  rejectedBy: string | null;
 
   @Column({ name: 'rejection_reason', type: 'text', nullable: true })
   rejectionReason: string | null;

@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, errorMessage } from '../api/client';
 import type { EmployeeChange, EmployeeDetail as Detail, Role } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
+import { download } from '../components/kpi';
 import { Alert, Badge, ConfirmDialog, Empty, Loading, Modal, PageHeader } from '../components/ui';
 import { FIELD_LABELS, formatDate, formatDateTime, fullName, initials, label } from '../lib/format';
 
@@ -17,6 +18,8 @@ export default function EmployeeDetail() {
   const [tab, setTab] = useState<Tab>('profile');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showLogin, setShowLogin] = useState(false);
+  const [cvBusy, setCvBusy] = useState(false);
+  const [cvError, setCvError] = useState<string | null>(null);
 
   const q = useQuery({ queryKey: ['employee', id], queryFn: async () => (await api.get<Detail>(`/employees/${id}`)).data });
   const del = useMutation({
@@ -33,14 +36,31 @@ export default function EmployeeDetail() {
   const e = q.data!;
   const canEditPhoto = (!!user?.employeeId && user.employeeId === e.id) || can('employee:update');
 
+  async function handleDownloadCv() {
+    setCvError(null);
+    setCvBusy(true);
+    try {
+      const safeName = fullName(e).replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Employee';
+      await download(`/employees/${e.id}/cv`, {}, `CV-${e.employeeNo}-${safeName}.pdf`);
+    } catch (err) {
+      setCvError(errorMessage(err, 'Could not download profile CV.'));
+    } finally {
+      setCvBusy(false);
+    }
+  }
+
   return (
     <>
       <PageHeader title={fullName(e)} sub={`${e.employeeNo} · ${e.designation?.name ?? 'No designation'} · ${e.department?.name ?? 'No department'}`}>
         <Link className="btn" to={user?.scope === 'own' ? '/' : '/employees'}>Back</Link>
+        <button type="button" className="btn" disabled={cvBusy} onClick={() => void handleDownloadCv()}>
+          {cvBusy ? 'Preparing CV…' : 'Download profile (CV)'}
+        </button>
         {can('user:write') && <button className="btn" onClick={() => setShowLogin(true)}>Create login</button>}
         {can('employee:update') && <Link className="btn primary" to={`/employees/${e.id}/edit`}>Edit</Link>}
         {can('employee:delete') && <button className="btn danger" onClick={() => setConfirmDelete(true)}>Delete</button>}
       </PageHeader>
+      {cvError && <div style={{ marginBottom: 16 }}><Alert>{cvError}</Alert></div>}
 
       <ProfilePhotoBanner e={e} canEdit={canEditPhoto} />
 
@@ -208,10 +228,8 @@ function Profile({ e }: { e: Detail }) {
           <Row k="Probation ends">{formatDate(e.probationEndDate)}</Row>
           <Row k="Confirmed">{formatDate(e.confirmationDate)}</Row>
           <Row k="Business">{e.business ? `${e.business.name ?? ''} (${e.business.code})`.trim() : ''}</Row>
-          <Row k="Unit">{e.unit?.name}</Row>
           <Row k="Department">{e.department?.name}</Row>
           <Row k="Designation">{e.designation?.name}</Row>
-          <Row k="Grade">{e.grade ? `${e.grade.name} (${e.grade.code})` : ''}</Row>
           <Row k="Reports to">{e.manager ? <Link to={`/employees/${e.manager.id}`}>{fullName(e.manager)}</Link> : ''}</Row>
           <Row k="Work location">{e.workLocation}</Row>
         </dl>
@@ -222,9 +240,13 @@ function Profile({ e }: { e: Detail }) {
           <Row k="Date of birth">{formatDate(e.dateOfBirth)}</Row>
           <Row k="Gender">{label(e.gender)}</Row>
           <Row k="Blood group">{e.bloodGroup}</Row>
+          <Row k="Religion">{e.religion}</Row>
+          <Row k="Marital status">{label(e.maritalStatus)}</Row>
+          {(e.maritalStatus === 'married' || e.spouseName) && <Row k="Spouse name">{e.spouseName}</Row>}
           <Row k="Work email">{e.workEmail}</Row>
           <Row k="Personal email">{e.personalEmail}</Row>
           <Row k="Phone">{e.phone}</Row>
+          {e.secondaryPhone && <Row k="Secondary phone">{e.secondaryPhone}</Row>}
           <Row k="Present address">{e.presentAddress}</Row>
           <Row k="Permanent address">{e.permanentAddress}</Row>
           <Row k="Emergency contact">{[e.emergencyContactName, e.emergencyContactRelation && `(${e.emergencyContactRelation})`, e.emergencyContactPhone].filter(Boolean).join(' ')}</Row>
@@ -239,12 +261,18 @@ function Profile({ e }: { e: Detail }) {
         {!e.sensitiveVisible && <p className="muted small" style={{ marginBottom: 0 }}>Sensitive numbers are masked for your role.</p>}
       </section>
       <section className="card card-pad">
-        <h2 style={{ marginBottom: 14 }}>Bank</h2>
+        <h2 style={{ marginBottom: 14 }}>Bank &amp; Payroll Defaults</h2>
         <dl className="dl">
           <Row k="Bank">{e.bankName}</Row>
           <Row k="Branch">{e.bankBranch}</Row>
           <Row k="Account name">{e.bankAccountName}</Row>
           <Row k="Account number"><span className="mono">{e.bankAccountNumber}</span></Row>
+          {e.routingBranchCode && <Row k="BEFTN routing code"><span className="mono">{e.routingBranchCode}</span></Row>}
+          {e.projectLocation && <Row k="Project location">{e.projectLocation}</Row>}
+          {Number(e.defaultSalary ?? 0) > 0 && <Row k="Default salary"><span className="mono">৳{Number(e.defaultSalary).toLocaleString('en-US')}</span></Row>}
+          {Number(e.defaultCashAmount ?? 0) > 0 && <Row k="Default cash split"><span className="mono">৳{Number(e.defaultCashAmount).toLocaleString('en-US')}</span></Row>}
+          {Number(e.defaultIncomeTax ?? 0) > 0 && <Row k="Default income tax"><span className="mono">৳{Number(e.defaultIncomeTax).toLocaleString('en-US')}</span></Row>}
+          <Row k="PF enabled">{e.pfEnabled ? 'Yes (7%)' : 'No'}</Row>
         </dl>
       </section>
     </div>

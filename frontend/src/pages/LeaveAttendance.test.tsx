@@ -65,11 +65,13 @@ describe('LeaveAttendance & Audit Removal', () => {
     vi.restoreAllMocks();
   });
 
-  it('does not render Audit Log navigation link in Layout', () => {
+  it('renders separate Attendance and Leave navigation links and no Audit Log link in Layout', () => {
     vi.spyOn(api, 'get').mockResolvedValue({ data: { count: 0, byCategory: {} } } as never);
     renderWithAuth(HR_USER, <Layout />);
     expect(screen.queryByText(/Audit log/i)).not.toBeInTheDocument();
-    expect(screen.getByText('Leave & Attendance')).toBeInTheDocument();
+    expect(screen.queryByText('Leave & Attendance')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Attendance' })).toHaveAttribute('href', '/attendance');
+    expect(screen.getByRole('link', { name: 'Leave' })).toHaveAttribute('href', '/leave');
   });
 
   it('separates Attendance and Leave into distinct clean tabs for employees with Fri & Sat weekend', async () => {
@@ -105,22 +107,50 @@ describe('LeaveAttendance & Audit Removal', () => {
 
     const postSpy = vi.spyOn(api, 'post').mockResolvedValue({ data: { id: 'new-1' } } as never);
 
-    renderWithAuth(EMPLOYEE_USER, <LeaveAttendance />);
+    const origGeo = navigator.geolocation;
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: (success: PositionCallback) =>
+          success({
+            coords: { latitude: 23.7985, longitude: 90.3765, accuracy: 12 },
+          } as GeolocationPosition),
+      },
+    });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ display_name: 'Mirpur, Dhaka' }),
+    } as Response);
 
-    // Only 3 top-level tabs: Attendance, Leave, Reports
-    const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['Attendance', 'Leave', 'Reports']);
+    try {
+      renderWithAuth(EMPLOYEE_USER, <LeaveAttendance />);
 
-    // Default tab is Attendance: check-in & logs, no leave balances mixed in
-    expect(await screen.findByText(/Weekend: Fri & Sat/i)).toBeInTheDocument();
-    expect(screen.queryByText(/My Leave Balances/i)).not.toBeInTheDocument();
+      // Only 3 top-level tabs: Attendance, Leave, Reports
+      const tabs = screen.getAllByRole('tab');
+      expect(tabs.map((t) => t.textContent)).toEqual(['Attendance', 'Leave', 'Reports']);
 
-    fireEvent.change(screen.getByLabelText('Check-in location'), { target: { value: 'Dhaka HQ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Web Check-In' }));
+      // Default tab is Attendance: check-in & logs, no leave balances mixed in
+      expect(await screen.findByText(/Weekend: Fri & Sat/i)).toBeInTheDocument();
+      expect(screen.queryByText(/My Leave Balances/i)).not.toBeInTheDocument();
+      expect(await screen.findByText('GPS Verified')).toBeInTheDocument();
 
-    await waitFor(() =>
-      expect(postSpy).toHaveBeenCalledWith('/leave-attendance/my/check-in', { location: 'Dhaka HQ' }),
-    );
+      await waitFor(() =>
+        expect(screen.getByLabelText('Verified GPS location')).toHaveValue('Mirpur, Dhaka (23.79850, 90.37650)'),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Web Check-In' }));
+
+      await waitFor(() =>
+        expect(postSpy).toHaveBeenCalledWith('/leave-attendance/my/check-in', {
+          latitude: 23.7985,
+          longitude: 90.3765,
+          accuracy: 12,
+          location: 'Mirpur, Dhaka (23.79850, 90.37650)',
+        }),
+      );
+    } finally {
+      fetchSpy.mockRestore();
+      Object.defineProperty(navigator, 'geolocation', { configurable: true, value: origGeo });
+    }
 
     // Switch to Leave tab: leave balances & requests only
     fireEvent.click(screen.getByRole('tab', { name: 'Leave' }));
@@ -138,7 +168,7 @@ describe('LeaveAttendance & Audit Removal', () => {
       expect(postSpy).toHaveBeenCalledWith(
         '/leave-attendance/my/leave-requests',
         expect.objectContaining({
-          type: 'annual',
+          type: 'casual',
           isHalfDay: true,
           halfDayPeriod: 'first_half',
         }),
@@ -215,5 +245,159 @@ describe('LeaveAttendance & Audit Removal', () => {
     expect(screen.getByLabelText('Employee (All or Individual)')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Export Excel' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Export PDF' })).toBeInTheDocument();
+  });
+
+  it('supports dual-stage HR/Manager -> Admin leave approval with day modification', async () => {
+    const leaveReq = {
+      id: 'lr-1',
+      employeeId: 'emp-1',
+      employeeNo: 'SPL-001',
+      employeeName: 'Rahim Uddin',
+      department: 'Head Office',
+      type: 'casual',
+      typeLabel: 'Casual Leave',
+      fromDate: '2026-12-27',
+      toDate: '2026-12-29',
+      days: 3,
+      requestedDays: 3,
+      isHalfDay: false,
+      halfDayPeriod: null,
+      attachmentUrl: null,
+      status: 'pending',
+      approvalLevel: 0,
+      requiredLevels: 2,
+      l1ApprovedBy: null,
+      l1ApprovedByName: null,
+      l2ApprovedBy: null,
+      l2ApprovedByName: null,
+      reason: 'Family function',
+      approvedBy: null,
+      approvedAt: null,
+      rejectionReason: null,
+      createdAt: '2026-12-24T06:00:00Z',
+      updatedAt: '2026-12-24T06:00:00Z',
+    };
+
+    vi.spyOn(api, 'get').mockImplementation(async (url: string) => {
+      if (url === '/leave-attendance/leave-requests') {
+        return { data: { data: [leaveReq], meta: { page: 1, limit: 15, total: 1, totalPages: 1 } } } as never;
+      }
+      if (url === '/leave-attendance/leave-requests/delegated') return { data: [] } as never;
+      if (url === '/leave-attendance/team-calendar') {
+        return { data: { month: '2026-12', from: '2026-12-01', to: '2026-12-31', leaves: [], holidays: [] } } as never;
+      }
+      if (url === '/leave-attendance/delegations') return { data: [] } as never;
+      if (url === '/leave-attendance/leave-types') return { data: [] } as never;
+      if (url === '/departments') return { data: [] } as never;
+      return { data: [] } as never;
+    });
+    const patchSpy = vi.spyOn(api, 'patch').mockResolvedValue({ data: { ...leaveReq, days: 2, l1ApprovedBy: 'u-hr' } } as never);
+
+    renderWithAuth(
+      {
+        id: 'u-hr',
+        email: 'hr@smart.example',
+        employeeId: null,
+        photoUrl: null,
+        roles: ['HR Executive'],
+        permissions: ['leave:read', 'leave:write', 'leave:approve'],
+        scope: 'all',
+        mustChangePassword: false,
+      },
+      <LeaveAttendance />,
+    );
+
+    expect(await screen.findByText('Awaiting 1st Approval (1/2)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Approve (1/2)' }));
+    expect(await screen.findByText('Stage 1: 1st Approval (1/2)')).toBeInTheDocument();
+
+    const daysInput = screen.getByLabelText(/Approved Days/i);
+    fireEvent.change(daysInput, { target: { value: '2' } });
+    expect(screen.getByText(/Modified approval:/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('dialog').querySelector('button.primary')!);
+    await waitFor(() =>
+      expect(patchSpy).toHaveBeenCalledWith(
+        '/leave-attendance/leave-requests/lr-1/decision',
+        expect.objectContaining({ status: 'approved', approvedDays: 2 }),
+      ),
+    );
+  });
+
+  it('allows custom GM/AGM role with leave:approve to complete Stage 2 final approval', async () => {
+    const stage1Done = {
+      id: 'lr-2',
+      employeeId: 'emp-1',
+      employeeNo: 'SPL-001',
+      employeeName: 'Rahim Uddin',
+      department: 'Head Office',
+      type: 'casual',
+      typeLabel: 'Casual Leave',
+      fromDate: '2026-12-27',
+      toDate: '2026-12-29',
+      days: 2,
+      requestedDays: 3,
+      isHalfDay: false,
+      halfDayPeriod: null,
+      attachmentUrl: null,
+      status: 'pending',
+      approvalLevel: 1,
+      requiredLevels: 2,
+      l1ApprovedBy: 'u-hr',
+      l1ApprovedByName: 'Nadia Islam (HR Executive)',
+      l1ApprovedDays: 2,
+      l1Note: 'Approved 2 days',
+      l2ApprovedBy: null,
+      l2ApprovedByName: null,
+      reason: 'Personal',
+      approvedBy: null,
+      approvedAt: null,
+      rejectionReason: null,
+      createdAt: '2026-12-24T06:00:00Z',
+      updatedAt: '2026-12-24T06:00:00Z',
+    };
+
+    vi.spyOn(api, 'get').mockImplementation(async (url: string) => {
+      if (url === '/leave-attendance/leave-requests') {
+        return { data: { data: [stage1Done], meta: { page: 1, limit: 15, total: 1, totalPages: 1 } } } as never;
+      }
+      if (url === '/leave-attendance/leave-requests/delegated') return { data: [] } as never;
+      if (url === '/leave-attendance/team-calendar') {
+        return { data: { month: '2026-12', from: '2026-12-01', to: '2026-12-31', leaves: [], holidays: [] } } as never;
+      }
+      if (url === '/leave-attendance/delegations') return { data: [] } as never;
+      if (url === '/leave-attendance/leave-types') return { data: [] } as never;
+      if (url === '/departments') return { data: [] } as never;
+      if (url === '/employees') return { data: { data: [] } } as never;
+      return { data: [] } as never;
+    });
+    const patchSpy = vi.spyOn(api, 'patch').mockResolvedValue({ data: { ...stage1Done, status: 'approved', l2ApprovedBy: 'u-gm' } } as never);
+
+    renderWithAuth(
+      {
+        id: 'u-gm',
+        email: 'gm@smart.example',
+        employeeId: null,
+        photoUrl: null,
+        roles: ['GM'],
+        permissions: ['leave:approve'],
+        scope: 'all',
+        mustChangePassword: false,
+      },
+      <LeaveAttendance />,
+    );
+
+    expect(await screen.findByText('Awaiting 2nd Approval (2/2)')).toBeInTheDocument();
+    expect(screen.getByText('Nadia Islam (HR Executive)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Final Approve (2/2)' }));
+    expect(await screen.findByText('Stage 2: Final Approval (2/2)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Final Approval (2/2)' }));
+    await waitFor(() =>
+      expect(patchSpy).toHaveBeenCalledWith(
+        '/leave-attendance/leave-requests/lr-2/decision',
+        expect.objectContaining({ status: 'approved', approvedDays: 2 }),
+      ),
+    );
   });
 });

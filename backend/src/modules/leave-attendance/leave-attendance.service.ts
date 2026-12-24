@@ -24,6 +24,7 @@ import {
   LeaveType,
   Light,
   addDays,
+  localDateTime,
   monthRange,
   pct,
   round,
@@ -229,6 +230,19 @@ export class LeaveAttendanceService {
     return emp;
   }
 
+  private shiftToTiming(shift?: Shift | null): ShiftTiming {
+    return shift
+      ? {
+          startTime: shift.startTime,
+          endTime: shift.endTime,
+          graceMinutes: shift.graceMinutes,
+          breakMinutes: shift.breakMinutes,
+          isNightShift: shift.isNightShift,
+          weeklyOffDays: shift.weeklyOffDays ?? DEFAULT_SHIFT.weeklyOffDays,
+        }
+      : DEFAULT_SHIFT;
+  }
+
   private async getEffectiveShift(employeeId: string, date: string): Promise<Shift | null> {
     const assign = await this.shiftAssignRepo
       .createQueryBuilder('sa')
@@ -237,9 +251,160 @@ export class LeaveAttendanceService {
       .andWhere('sa.effectiveFrom <= :date', { date })
       .andWhere('(sa.effectiveTo IS NULL OR sa.effectiveTo >= :date)', { date })
       .orderBy('sa.effectiveFrom', 'DESC')
+      .addOrderBy('sa.createdAt', 'DESC')
       .getOne();
     if (assign?.shift) return assign.shift;
     return this.shiftRepo.findOne({ where: { isActive: true }, order: { createdAt: 'ASC' } });
+  }
+
+  /**
+   * Re-evaluates existing attendance records against current shift rules (start/end time,
+   * grace/break minutes, night-shift flag, weekly off days), holidays, and overtime policies.
+   */
+  async recalculateAttendanceRecords(opts: {
+    shiftId?: string;
+    employeeIds?: string[];
+    fromDate?: string;
+    toDate?: string;
+    dates?: string[];
+  } = {}): Promise<{ total: number; recalculated: number }> {
+    const qb = this.attendanceRepo
+      .createQueryBuilder('a')
+      .leftJoinAndSelect('a.employee', 'e');
+
+    if (opts.employeeIds?.length) qb.andWhere('a.employeeId IN (:...empIds)', { empIds: opts.employeeIds });
+    if (opts.fromDate) qb.andWhere('a.date >= :fromDate', { fromDate: opts.fromDate });
+    if (opts.toDate) qb.andWhere('a.date <= :toDate', { toDate: opts.toDate });
+    if (opts.dates?.length) qb.andWhere('a.date IN (:...dates)', { dates: opts.dates });
+
+    const records = await qb.getMany();
+    if (!records.length) return { total: 0, recalculated: 0 };
+
+    const minDate = records.reduce((m, r) => (r.date < m ? r.date : m), records[0].date);
+    const maxDate = records.reduce((m, r) => (r.date > m ? r.date : m), records[0].date);
+    const empIds = [...new Set(records.map((r) => r.employeeId))];
+
+    const [shifts, assignments, holidays, otRules] = await Promise.all([
+      this.shiftRepo.find({ order: { createdAt: 'ASC' } }),
+      this.shiftAssignRepo
+        .createQueryBuilder('sa')
+        .where('sa.employeeId IN (:...empIds)', { empIds })
+        .andWhere('sa.effectiveFrom <= :maxDate', { maxDate })
+        .andWhere('(sa.effectiveTo IS NULL OR sa.effectiveTo >= :minDate)', { minDate })
+        .orderBy('sa.effectiveFrom', 'DESC')
+        .addOrderBy('sa.createdAt', 'DESC')
+        .getMany(),
+      this.holidayRepo.find({ where: { date: Between(minDate, maxDate), isWorkingHoliday: false } }),
+      this.otRuleRepo.find({ where: { isActive: true }, order: { createdAt: 'ASC' } }),
+    ]);
+
+    const shiftById = new Map(shifts.map((s) => [s.id, s]));
+    const defaultShift = shifts.find((s) => s.isActive) ?? shifts[0] ?? null;
+    const assignByEmp = new Map<string, ShiftAssignment[]>();
+    for (const a of assignments) {
+      assignByEmp.set(a.employeeId, [...(assignByEmp.get(a.employeeId) ?? []), a]);
+    }
+
+    const toSave: AttendanceRecord[] = [];
+    for (const rec of records) {
+      // Preserve approved leave records intact
+      if (rec.status === AttendanceStatus.ON_LEAVE && rec.leaveRequestId) continue;
+
+      const empAssigns = assignByEmp.get(rec.employeeId) ?? [];
+      const matchedAssign = empAssigns.find(
+        (a) => a.effectiveFrom <= rec.date && (!a.effectiveTo || a.effectiveTo >= rec.date),
+      );
+      const effectiveShift = (matchedAssign ? shiftById.get(matchedAssign.shiftId) : undefined) ?? defaultShift;
+
+      // If scoped to a specific shift edit, only touch records governed by that shift (or previously linked to it)
+      if (opts.shiftId && effectiveShift?.id !== opts.shiftId && rec.shiftId !== opts.shiftId) {
+        continue;
+      }
+
+      const loc = rec.employee?.workLocation?.toLowerCase() ?? null;
+      const holidayDates = new Set<string>();
+      for (const h of holidays) {
+        if (h.date === rec.date && (!h.location || !loc || h.location.toLowerCase() === loc)) {
+          holidayDates.add(h.date);
+        }
+      }
+
+      const shiftTiming = this.shiftToTiming(effectiveShift);
+      const dayType = dayTypeForDate(rec.date, shiftTiming.weeklyOffDays, holidayDates);
+      const empType = rec.employee?.employmentType;
+      const otRule =
+        otRules.find((r) => empType && r.employmentType === empType) ??
+        otRules.find((r) => !r.employmentType) ??
+        null;
+
+      const nextShiftId = effectiveShift?.id ?? null;
+      let nextStatus = rec.status;
+      let nextWorkHours = toNum(rec.workHours);
+      let nextOtHours = toNum(rec.overtimeHours);
+      let nextLate = rec.lateMinutes;
+      let nextEarly = rec.earlyLeaveMinutes;
+
+      if (rec.checkIn || rec.checkOut) {
+        const evalRes = evaluateShiftAttendance({
+          checkIn: rec.checkIn,
+          checkOut: rec.checkOut,
+          shift: shiftTiming,
+          dayType,
+          otPolicy: otRule,
+        });
+        nextWorkHours = evalRes.workHours;
+        nextOtHours = evalRes.overtimeHours;
+        if (rec.isExempt) {
+          nextLate = 0;
+          nextEarly = 0;
+        } else {
+          nextStatus = evalRes.status;
+          nextLate = evalRes.lateMinutes;
+          nextEarly = evalRes.earlyLeaveMinutes;
+        }
+      } else if (!rec.isExempt && rec.status !== AttendanceStatus.ON_LEAVE) {
+        if (dayType === 'holiday') nextStatus = AttendanceStatus.HOLIDAY;
+        else if (dayType === 'weekend') nextStatus = AttendanceStatus.WEEKEND;
+        else if (rec.status === AttendanceStatus.HOLIDAY || rec.status === AttendanceStatus.WEEKEND) {
+          nextStatus = AttendanceStatus.ABSENT;
+        }
+      }
+
+      const changed =
+        rec.shiftId !== nextShiftId ||
+        rec.status !== nextStatus ||
+        toNum(rec.workHours) !== nextWorkHours ||
+        toNum(rec.overtimeHours) !== nextOtHours ||
+        rec.lateMinutes !== nextLate ||
+        rec.earlyLeaveMinutes !== nextEarly;
+
+      if (changed) {
+        rec.shiftId = nextShiftId;
+        rec.status = nextStatus;
+        rec.workHours = nextWorkHours;
+        rec.overtimeHours = nextOtHours;
+        rec.lateMinutes = nextLate;
+        rec.earlyLeaveMinutes = nextEarly;
+        toSave.push(rec);
+      }
+    }
+
+    if (toSave.length) {
+      await this.attendanceRepo.save(toSave);
+    }
+    return { total: records.length, recalculated: toSave.length };
+  }
+
+  async recalculateAllAttendance(actor: AuthUser, meta: RequestMeta) {
+    const res = await this.recalculateAttendanceRecords();
+    await this.audit.log({
+      action: 'attendance.recalculate',
+      actor,
+      entity: 'attendance_record',
+      after: res,
+      meta,
+    });
+    return res;
   }
 
   private async getHolidaySet(fromDate: string, toDate: string, location?: string | null): Promise<Set<string>> {
@@ -271,15 +436,82 @@ export class LeaveAttendanceService {
     );
   }
 
-  private decorateLeave(l: LeaveRequest) {
-    return {
-      ...l,
-      employeeNo: l.employee?.employeeNo ?? '—',
-      employeeName: empName(l.employee),
-      department: l.employee?.department?.name ?? null,
-      designation: l.employee?.designation?.name ?? null,
-      typeLabel: LEAVE_LABELS[l.type] ?? l.type,
-    };
+  private isAdminApprover(actor: AuthUser): boolean {
+    return (
+      actor.roles.some((r) => /^(super\s*admin|admin)$/i.test(r.trim())) ||
+      actor.permissions.includes('role:write')
+    );
+  }
+
+  private assertCanViewLeave(user: AuthUser) {
+    if (
+      !user.employeeId &&
+      !user.permissions.includes('leave:read') &&
+      !user.permissions.includes('leave:approve') &&
+      !user.permissions.includes('leave:write') &&
+      !this.isAdminApprover(user)
+    ) {
+      throw new ForbiddenException('You do not have permission to view leave requests');
+    }
+  }
+
+  private canApproveLeave(actor: AuthUser): boolean {
+    return actor.permissions.includes('leave:approve') || this.isAdminApprover(actor);
+  }
+
+  private async resolveUserLabels(userIds: (string | null | undefined)[]): Promise<Map<string, string>> {
+    const ids = [...new Set(userIds.filter((x): x is string => !!x))];
+    const map = new Map<string, string>();
+    if (!ids.length) return map;
+    const users = await this.userRepo.find({
+      where: { id: In(ids) },
+      relations: { roles: true },
+    });
+    const empIds = [...new Set(users.map((u) => u.employeeId).filter((x): x is string => !!x))];
+    const empMap = new Map<string, string>();
+    if (empIds.length) {
+      const emps = await this.employeeRepo.find({
+        where: { id: In(empIds) },
+        select: { id: true, firstName: true, lastName: true },
+      });
+      for (const e of emps) empMap.set(e.id, `${e.firstName} ${e.lastName ?? ''}`.trim());
+    }
+    for (const u of users) {
+      const person = (u.employeeId && empMap.get(u.employeeId)) || u.email;
+      const roleName = u.roles?.[0]?.name;
+      map.set(u.id, roleName ? `${person} (${roleName})` : person);
+    }
+    return map;
+  }
+
+  private async decorateLeaves(leaves: LeaveRequest[]) {
+    if (!leaves.length) return [];
+    const labels = await this.resolveUserLabels(
+      leaves.flatMap((l) => [l.l1ApprovedBy, l.l2ApprovedBy, l.approvedBy, l.rejectedBy]),
+    );
+    return leaves.map((l) => {
+      let approvalStageLabel = 'Pending';
+      if (l.status === LeaveStatus.APPROVED) approvalStageLabel = 'Approved';
+      else if (l.status === LeaveStatus.REJECTED) approvalStageLabel = 'Rejected';
+      else if (l.status === LeaveStatus.CANCELLED) approvalStageLabel = 'Cancelled';
+      else if (l.l1ApprovedBy && !l.l2ApprovedBy) approvalStageLabel = '1st Approved · Awaiting 2nd';
+      else approvalStageLabel = 'Awaiting 1st Approval';
+
+      return {
+        ...l,
+        requestedDays: l.requestedDays ?? l.days,
+        employeeNo: l.employee?.employeeNo ?? '—',
+        employeeName: empName(l.employee),
+        department: l.employee?.department?.name ?? null,
+        designation: l.employee?.designation?.name ?? null,
+        typeLabel: LEAVE_LABELS[l.type] ?? l.type,
+        l1ApprovedByName: l.l1ApprovedBy ? labels.get(l.l1ApprovedBy) ?? null : null,
+        l2ApprovedByName: l.l2ApprovedBy ? labels.get(l.l2ApprovedBy) ?? null : null,
+        approvedByName: l.approvedBy ? labels.get(l.approvedBy) ?? null : null,
+        rejectedByName: l.rejectedBy ? labels.get(l.rejectedBy) ?? null : null,
+        approvalStageLabel,
+      };
+    });
   }
 
   private decorateAttendance(a: AttendanceRecord) {
@@ -331,7 +563,7 @@ export class LeaveAttendanceService {
         action: 'attendance.repeated_late',
         title: 'Repeated lateness notice',
         message: `You have ${lateCount} late arrival(s) this month (policy threshold: ${threshold}).`,
-        link: '/leave-attendance',
+        link: '/attendance',
         actor,
         includeActor: true,
         entity: 'employee',
@@ -343,7 +575,7 @@ export class LeaveAttendanceService {
           action: 'attendance.repeated_late',
           title: 'Repeated lateness alert',
           message: msg,
-          link: '/leave-attendance',
+          link: '/attendance',
           actor,
           entity: 'employee',
           entityId: emp.id,
@@ -384,7 +616,8 @@ export class LeaveAttendanceService {
 
   // ==================== Leave Type Configuration (B.5) ====================
 
-  async listLeaveTypeConfigs() {
+  async listLeaveTypeConfigs(user?: AuthUser) {
+    if (user) this.assertCanViewLeave(user);
     return this.leaveConfigRepo.find({ order: { type: 'ASC', createdAt: 'ASC' } });
   }
 
@@ -577,36 +810,40 @@ export class LeaveAttendanceService {
 
     const days = dto.days && dto.isHalfDay ? 0.5 : countedDays;
     const allowNegative = cfg ? cfg.allowNegativeBalance : dto.type === LeaveType.UNPAID;
+    const leaveYear = parseInt(dto.fromDate.slice(0, 4), 10);
+    await this.syncEmployeeTypeBalance(emp, leaveYear, dto.type, true);
     await this.checkBalance(emp.id, dto.type, dto.fromDate.slice(0, 4), days, allowNegative);
 
-    const requiredLevels = emp.managerId ? 2 : 1;
     const leave = this.leaveRepo.create({
       employeeId: emp.id,
       type: dto.type,
       fromDate: dto.fromDate,
       toDate: dto.toDate,
       days,
+      requestedDays: days,
+      approvedFromDate: null,
+      approvedToDate: null,
       isHalfDay: !!dto.isHalfDay,
       halfDayPeriod: dto.isHalfDay ? (dto.halfDayPeriod ?? 'first_half') : null,
       attachmentUrl: dto.attachmentUrl ?? null,
       reason: dto.reason ?? null,
       createdBy: actor.id,
       status: LeaveStatus.PENDING,
-      approvalLevel: 1,
-      requiredLevels,
+      approvalLevel: 0,
+      requiredLevels: 2,
     });
     const saved = await this.leaveRepo.save(leave);
     await this.audit.log({ action: 'leave_request.create', actor, entity: 'leave_request', entityId: saved.id, after: toPlain(saved), meta });
 
-    // Notify manager (and active delegate) or HR
+    // Notify HR / approvers (and manager + delegates if linked)
     const msg = `${empName(emp)} (${emp.employeeNo}) requested ${days} day(s) of ${LEAVE_LABELS[dto.type] ?? dto.type} (${dto.fromDate} to ${dto.toDate}).`;
     if (emp.managerId) {
       await this.notifications.notifyEmployees([emp.managerId], {
         category: 'leave',
         action: 'leave.submitted',
-        title: 'Leave approval needed (L1)',
+        title: 'Leave approval needed (Stage 1: HR / Manager)',
         message: msg,
-        link: '/leave-attendance',
+        link: '/leave',
         actor,
         entity: 'leave_request',
         entityId: saved.id,
@@ -618,27 +855,26 @@ export class LeaveAttendanceService {
           await this.notifications.notifyUsers(delegates, {
             category: 'leave',
             action: 'leave.delegated',
-            title: 'Delegated leave approval (L1)',
+            title: 'Delegated leave approval (Stage 1)',
             message: msg,
-            link: '/leave-attendance',
+            link: '/leave',
             actor,
             entity: 'leave_request',
             entityId: saved.id,
           });
         }
       }
-    } else {
-      await this.notifications.notifyWithPermission('leave:approve', {
-        category: 'leave',
-        action: 'leave.submitted',
-        title: 'New leave request',
-        message: msg,
-        link: '/leave-attendance',
-        actor,
-        entity: 'leave_request',
-        entityId: saved.id,
-      });
     }
+    await this.notifications.notifyWithPermission('leave:approve', {
+      category: 'leave',
+      action: 'leave.submitted',
+      title: 'New leave request (Stage 1: HR / Manager)',
+      message: msg,
+      link: '/leave',
+      actor,
+      entity: 'leave_request',
+      entityId: saved.id,
+    });
 
     return this.getLeaveRequest(saved.id, actor);
   }
@@ -650,7 +886,9 @@ export class LeaveAttendanceService {
     if (!isOwner && !actor.permissions.includes('leave:write')) {
       throw new ForbiddenException('You cannot edit this leave request');
     }
-    if (leave.status !== LeaveStatus.PENDING) throw new ForbiddenException('Only pending requests can be updated');
+    if (leave.status !== LeaveStatus.PENDING || leave.l1ApprovedBy) {
+      throw new ForbiddenException('Only pending requests awaiting Stage 1 approval can be updated');
+    }
     const before = toPlain(leave);
 
     const from = dto.fromDate ?? leave.fromDate;
@@ -675,6 +913,7 @@ export class LeaveAttendanceService {
       fromDate: from,
       toDate: to,
       days,
+      requestedDays: days,
       isHalfDay,
       ...(dto.halfDayPeriod !== undefined ? { halfDayPeriod: isHalfDay ? dto.halfDayPeriod : null } : {}),
       ...(dto.reason !== undefined ? { reason: dto.reason } : {}),
@@ -690,20 +929,22 @@ export class LeaveAttendanceService {
     if (!leave) throw new NotFoundException('Leave request not found');
     if (leave.status !== LeaveStatus.PENDING) throw new ForbiddenException('Only pending requests can be approved/rejected');
 
-    const hasPerm = actor.permissions.includes('leave:approve');
+    const isAdmin = this.isAdminApprover(actor);
+    const hasPerm = this.canApproveLeave(actor);
     const delegated = await this.isDelegateApprover(actor.id, leave.employee);
     if (!hasPerm && !delegated) {
       throw new ForbiddenException('You are not authorized to approve or reject this leave request');
     }
-    if (hasPerm && !delegated && actor.scope !== DataScope.ALL) {
+    if (hasPerm && !delegated && !isAdmin && actor.scope !== DataScope.ALL) {
       await this.loadScopedEmployee(leave.employeeId, actor);
     }
 
+    const isStage2 = !!leave.l1ApprovedBy;
     const before = toPlain(leave);
-    const isHrFinalizer = actor.permissions.includes('leave:write');
 
     if (dto.status === LeaveStatus.REJECTED) {
       leave.status = LeaveStatus.REJECTED;
+      leave.rejectedBy = actor.id;
       leave.approvedBy = actor.id;
       leave.approvedAt = new Date();
       leave.rejectionReason = dto.rejectionReason ?? 'Not approved';
@@ -714,7 +955,7 @@ export class LeaveAttendanceService {
         action: 'leave.rejected',
         title: 'Leave request declined',
         message: `Your ${LEAVE_LABELS[leave.type] ?? leave.type} (${leave.fromDate} – ${leave.toDate}) was declined: ${leave.rejectionReason}.`,
-        link: '/leave-attendance',
+        link: '/leave',
         actor,
         entity: 'leave_request',
         entityId: saved.id,
@@ -722,20 +963,62 @@ export class LeaveAttendanceService {
       return this.getLeaveRequest(saved.id, actor);
     }
 
-    // Multi-level approval (LVA-03): L1 manager advances to L2 HR unless actor is HR finalizer or only 1 level needed
-    if (leave.approvalLevel < leave.requiredLevels && !isHrFinalizer) {
-      leave.approvalLevel = leave.requiredLevels;
+    // Compute optional approved days / date range modification (e.g. applied 3 days, approved 2 days)
+    const requestedDays = round2(toNum(leave.requestedDays ?? leave.days));
+    const effFrom = dto.approvedFromDate ?? leave.approvedFromDate ?? leave.fromDate;
+    const effTo = dto.approvedToDate ?? leave.approvedToDate ?? leave.toDate;
+    if (effFrom > effTo) {
+      throw new BadRequestException('Approved From date cannot be after Approved To date');
+    }
+
+    let effDays = toNum(leave.days);
+    if (dto.approvedDays !== undefined) {
+      if (dto.approvedDays < 0.5 || dto.approvedDays > 365) {
+        throw new BadRequestException('Approved days must be between 0.5 and 365.');
+      }
+      effDays = round2(dto.approvedDays);
+    } else if (dto.approvedFromDate !== undefined || dto.approvedToDate !== undefined) {
+      const shift = await this.getEffectiveShift(leave.employeeId, effFrom);
+      const holidayDates = await this.getHolidaySet(effFrom, effTo, leave.employee?.workLocation);
+      const computed = countLeaveWorkingDays({
+        fromDate: effFrom,
+        toDate: effTo,
+        isHalfDay: leave.isHalfDay,
+        weeklyOffDays: shift?.weeklyOffDays ?? DEFAULT_SHIFT.weeklyOffDays,
+        holidayDates,
+      });
+      if (computed <= 0) {
+        throw new BadRequestException('Selected approved date range contains no working days');
+      }
+      effDays = round2(computed);
+    }
+
+    const modText = effDays !== requestedDays ? ` (${effDays} of ${requestedDays} requested day(s))` : ` (${effDays} day(s))`;
+
+    // Stage 1: First approver (HR, Manager, GM, AGM, Admin, or delegate) -> waits for a 2nd approver
+    if (!isStage2) {
+      leave.approvalLevel = 1;
+      leave.requiredLevels = 2;
       leave.l1ApprovedBy = actor.id;
       leave.l1ApprovedAt = new Date();
+      leave.l1ApprovedDays = effDays;
+      leave.l1Note = dto.approvalNote ?? null;
+      leave.approvedFromDate = effFrom;
+      leave.approvedToDate = effTo;
+      leave.days = effDays;
+      if (leave.requestedDays === null || leave.requestedDays === undefined) {
+        leave.requestedDays = requestedDays;
+      }
       const saved = await this.leaveRepo.save(leave);
       await this.audit.log({ action: 'leave_request.l1_approved', actor, entity: 'leave_request', entityId: saved.id, before, after: toPlain(saved), meta });
 
-      await this.notifications.notifyWithPermission('leave:write', {
+      const approverLabel = (await this.resolveUserLabels([actor.id])).get(actor.id) ?? actor.email;
+      await this.notifications.notifyWithPermission('leave:approve', {
         category: 'leave',
         action: 'leave.l2_needed',
-        title: 'Leave awaiting HR final approval (L2)',
-        message: `${empName(leave.employee)}'s ${LEAVE_LABELS[leave.type] ?? leave.type} (${leave.fromDate} – ${leave.toDate}) passed manager approval.`,
-        link: '/leave-attendance',
+        title: 'Leave awaiting 2nd / final approval (2/2)',
+        message: `${empName(leave.employee)}'s ${LEAVE_LABELS[leave.type] ?? leave.type} (${effFrom} – ${effTo})${modText} was approved (1/2) by ${approverLabel}.`,
+        link: '/leave',
         actor,
         entity: 'leave_request',
         entityId: saved.id,
@@ -743,9 +1026,9 @@ export class LeaveAttendanceService {
       await this.notifications.notifyEmployees([leave.employeeId], {
         category: 'leave',
         action: 'leave.l1_approved',
-        title: 'Leave approved by manager (1/2)',
-        message: `Your manager approved your ${LEAVE_LABELS[leave.type] ?? leave.type}; awaiting final HR confirmation.`,
-        link: '/leave-attendance',
+        title: 'Leave 1st approval completed (1/2)',
+        message: `Approved (1/2) by ${approverLabel}${modText}. Awaiting 2nd final approval.`,
+        link: '/leave',
         actor,
         entity: 'leave_request',
         entityId: saved.id,
@@ -753,31 +1036,42 @@ export class LeaveAttendanceService {
       return this.getLeaveRequest(saved.id, actor);
     }
 
-    // Final approval inside transaction -> deduct balance & auto-create attendance (LVA-05)
+    // Stage 2: Second / final approval (must be a DIFFERENT authorized approver — HR, GM, AGM, Manager, or Admin)
+    if (leave.l1ApprovedBy === actor.id) {
+      throw new ForbiddenException('You already approved Stage 1. A different approver (HR, GM/AGM, or Admin) must give final approval.');
+    }
+
+    const cfg = await this.resolveLeaveConfig(leave.employee, leave.type);
+    const allowNegative = cfg ? cfg.allowNegativeBalance : leave.type === LeaveType.UNPAID;
+    await this.checkBalance(leave.employeeId, leave.type, effFrom.slice(0, 4), effDays, allowNegative);
+
+    // Final approval inside transaction -> deduct effective approved days & auto-create attendance
     await this.dataSource.transaction(async (m) => {
-      if (!leave.l1ApprovedBy) {
-        leave.l1ApprovedBy = actor.id;
-        leave.l1ApprovedAt = new Date();
-      }
       leave.l2ApprovedBy = actor.id;
       leave.l2ApprovedAt = new Date();
-      leave.approvalLevel = leave.requiredLevels;
+      leave.l2Note = dto.approvalNote ?? null;
+      leave.approvedFromDate = effFrom;
+      leave.approvedToDate = effTo;
+      leave.days = effDays;
+      leave.approvalLevel = 2;
+      leave.requiredLevels = 2;
       leave.status = LeaveStatus.APPROVED;
       leave.approvedBy = actor.id;
       leave.approvedAt = new Date();
       await m.save(LeaveRequest, leave);
 
-      await this.updateBalanceOnApproval(m, leave.employeeId, leave.type, leave.fromDate.slice(0, 4), toNum(leave.days));
+      await this.updateBalanceOnApproval(m, leave.employeeId, leave.type, effFrom.slice(0, 4), effDays);
       await this.createAttendanceForLeave(m, leave);
     });
 
     await this.audit.log({ action: 'leave_request.approved', actor, entity: 'leave_request', entityId: leave.id, before, after: toPlain(leave), meta });
+    const l2Label = (await this.resolveUserLabels([actor.id])).get(actor.id) ?? actor.email;
     await this.notifications.notifyEmployees([leave.employeeId], {
       category: 'leave',
       action: 'leave.approved',
-      title: 'Leave request approved',
-      message: `Your ${LEAVE_LABELS[leave.type] ?? leave.type} (${leave.fromDate} to ${leave.toDate}, ${leave.days} day(s)) has been approved.`,
-      link: '/leave-attendance',
+      title: 'Leave request approved (2/2)',
+      message: `Your ${LEAVE_LABELS[leave.type] ?? leave.type} (${effFrom} to ${effTo})${modText} received final approval from ${l2Label}.`,
+      link: '/leave',
       actor,
       entity: 'leave_request',
       entityId: leave.id,
@@ -814,7 +1108,7 @@ export class LeaveAttendanceService {
         action: 'leave.cancelled',
         title: 'Leave request cancelled',
         message: `Your ${LEAVE_LABELS[leave.type] ?? leave.type} (${leave.fromDate} – ${leave.toDate}) was cancelled by ${actor.email}.`,
-        link: '/leave-attendance',
+        link: '/leave',
         actor,
         entity: 'leave_request',
         entityId: leave.id,
@@ -824,10 +1118,11 @@ export class LeaveAttendanceService {
   }
 
   async listLeaveRequests(query: ListLeaveRequestsDto, user: AuthUser) {
+    this.assertCanViewLeave(user);
     const { page = 1, limit = 20, search, type, status, employeeId, departmentId, designationId, month, fromDate, toDate } = query;
     const qb = this.leaveRepo
       .createQueryBuilder('l')
-      .leftJoinAndSelect('l.employee', 'e')
+      .innerJoinAndSelect('l.employee', 'e', 'e.deletedAt IS NULL')
       .leftJoinAndSelect('e.department', 'd')
       .leftJoinAndSelect('e.designation', 'desig');
 
@@ -851,7 +1146,7 @@ export class LeaveAttendanceService {
 
     qb.orderBy('l.createdAt', 'DESC');
     const [rows, total] = await qb.skip((page - 1) * limit).take(limit).getManyAndCount();
-    return toPage(rows.map((r) => this.decorateLeave(r)), total, page, limit);
+    return toPage(await this.decorateLeaves(rows), total, page, limit);
   }
 
   async listDelegatedPendingLeaves(user: AuthUser) {
@@ -873,15 +1168,15 @@ export class LeaveAttendanceService {
 
     const rows = await this.leaveRepo
       .createQueryBuilder('l')
-      .leftJoinAndSelect('l.employee', 'e')
+      .innerJoinAndSelect('l.employee', 'e', 'e.deletedAt IS NULL')
       .leftJoinAndSelect('e.department', 'd')
       .leftJoinAndSelect('e.designation', 'desig')
       .where('l.status = :st', { st: LeaveStatus.PENDING })
-      .andWhere('l.approvalLevel = 1')
+      .andWhere('l.l1ApprovedBy IS NULL')
       .andWhere('e.managerId IN (:...mids)', { mids: managerEmpIds })
       .orderBy('l.createdAt', 'DESC')
       .getMany();
-    return rows.map((r) => this.decorateLeave(r));
+    return this.decorateLeaves(rows);
   }
 
   async getLeaveRequest(id: string, user?: AuthUser) {
@@ -892,22 +1187,24 @@ export class LeaveAttendanceService {
       .leftJoinAndSelect('e.designation', 'desig')
       .where('l.id = :id', { id });
     if (user) {
+      this.assertCanViewLeave(user);
       const leave = await qb.getOne();
       if (!leave) throw new NotFoundException('Leave request not found');
       const delegated = await this.isDelegateApprover(user.id, leave.employee);
       if (!delegated) await this.loadScopedEmployee(leave.employeeId, user);
-      return this.decorateLeave(leave);
+      return (await this.decorateLeaves([leave]))[0];
     }
     const leave = await qb.getOne();
     if (!leave) throw new NotFoundException('Leave request not found');
-    return this.decorateLeave(leave);
+    return (await this.decorateLeaves([leave]))[0];
   }
 
   async getTeamLeaveCalendar(user: AuthUser, month?: string, departmentId?: string) {
+    this.assertCanViewLeave(user);
     const m = monthRange(month);
     const qb = this.leaveRepo
       .createQueryBuilder('l')
-      .leftJoinAndSelect('l.employee', 'e')
+      .innerJoinAndSelect('l.employee', 'e', 'e.deletedAt IS NULL')
       .leftJoinAndSelect('e.department', 'd')
       .where('l.status IN (:...sts)', { sts: [LeaveStatus.APPROVED, LeaveStatus.PENDING] })
       .andWhere('l.fromDate <= :to AND l.toDate >= :from', { from: m.from, to: m.to });
@@ -921,7 +1218,7 @@ export class LeaveAttendanceService {
       month: m.month,
       from: m.from,
       to: m.to,
-      leaves: leaves.map((l) => this.decorateLeave(l)),
+      leaves: await this.decorateLeaves(leaves),
       holidays,
     };
   }
@@ -964,7 +1261,7 @@ export class LeaveAttendanceService {
       action: 'leave.delegation.assigned',
       title: 'Leave approval delegated to you',
       message: `${actor.email} delegated leave approvals to you from ${dto.fromDate} to ${dto.toDate}.`,
-      link: '/leave-attendance',
+      link: '/leave',
       actor,
       entity: 'approval_delegation',
       entityId: saved.id,
@@ -994,11 +1291,10 @@ export class LeaveAttendanceService {
       ? await this.loadScopedEmployee(employeeId, user)
       : await this.employeeRepo.findOne({ where: { id: employeeId, deletedAt: IsNull() } });
     const y = year || new Date().getFullYear();
-    let rows = await this.balanceRepo.find({ where: { employeeId, year: y }, order: { type: 'ASC' } });
-    if (!rows.length && emp && y >= new Date().getFullYear() - 1) {
+    if (emp && y >= new Date().getFullYear() - 1) {
       await this.ensureEmployeeYearBalances(emp, y, true);
-      rows = await this.balanceRepo.find({ where: { employeeId, year: y }, order: { type: 'ASC' } });
     }
+    const rows = await this.balanceRepo.find({ where: { employeeId, year: y }, order: { type: 'ASC' } });
     return rows.map((r) => ({ ...r, typeLabel: LEAVE_LABELS[r.type] ?? r.type }));
   }
 
@@ -1055,15 +1351,24 @@ export class LeaveAttendanceService {
     const before = toPlain(shift);
     Object.assign(shift, Object.fromEntries(Object.entries(dto).filter(([, v]) => v !== undefined)));
     const saved = await this.shiftRepo.save(shift);
-    await this.audit.log({ action: 'shift.update', actor, entity: 'shift', entityId: id, before, after: toPlain(saved), meta });
-    return saved;
+    const recalc = await this.recalculateAttendanceRecords({ shiftId: saved.id });
+    await this.audit.log({
+      action: 'shift.update',
+      actor,
+      entity: 'shift',
+      entityId: id,
+      before,
+      after: { ...toPlain(saved), recalculated: recalc.recalculated },
+      meta,
+    });
+    return { ...saved, recalculated: recalc.recalculated };
   }
 
   async listShiftAssignments(user: AuthUser, query: { employeeId?: string; departmentId?: string }) {
     const qb = this.shiftAssignRepo
       .createQueryBuilder('sa')
       .leftJoinAndSelect('sa.shift', 's')
-      .leftJoinAndSelect('sa.employee', 'e')
+      .innerJoinAndSelect('sa.employee', 'e', 'e.deletedAt IS NULL')
       .leftJoinAndSelect('e.department', 'd');
     await this.scope.apply(qb as never, 'e', user);
     if (query.employeeId) qb.andWhere('sa.employeeId = :eid', { eid: query.employeeId });
@@ -1109,7 +1414,18 @@ export class LeaveAttendanceService {
         }),
       ),
     );
-    await this.audit.log({ action: 'shift.assign', actor, entity: 'shift_assignment', after: { shiftId: shift.id, count: created.length }, meta });
+    const recalc = await this.recalculateAttendanceRecords({
+      employeeIds: targets.map((t) => t.id),
+      fromDate: dto.effectiveFrom,
+      toDate: dto.effectiveTo ?? undefined,
+    });
+    await this.audit.log({
+      action: 'shift.assign',
+      actor,
+      entity: 'shift_assignment',
+      after: { shiftId: shift.id, count: created.length, recalculated: recalc.recalculated },
+      meta,
+    });
     await this.notifications.notifyEmployees(
       targets.map((t) => t.id),
       {
@@ -1117,19 +1433,19 @@ export class LeaveAttendanceService {
         action: 'shift.assigned',
         title: 'Shift assigned',
         message: `You were assigned to ${shift.name} (${shift.startTime}–${shift.endTime}) effective ${dto.effectiveFrom}.`,
-        link: '/leave-attendance',
+        link: '/attendance',
         actor,
         entity: 'shift',
         entityId: shift.id,
       },
     );
-    return { assigned: created.length };
+    return { assigned: created.length, recalculated: recalc.recalculated };
   }
 
   async listShiftSwaps(user: AuthUser) {
     const qb = this.swapRepo
       .createQueryBuilder('sr')
-      .leftJoinAndSelect('sr.employee', 'e')
+      .innerJoinAndSelect('sr.employee', 'e', 'e.deletedAt IS NULL')
       .leftJoinAndSelect('sr.targetEmployee', 'te')
       .leftJoinAndSelect('sr.requestedShift', 's')
       .leftJoinAndSelect('e.department', 'd');
@@ -1169,7 +1485,7 @@ export class LeaveAttendanceService {
       action: 'shift_swap.submitted',
       title: 'Shift change request',
       message: msg,
-      link: '/leave-attendance',
+      link: '/attendance',
       actor,
       entity: 'shift_swap',
       entityId: saved.id,
@@ -1208,7 +1524,7 @@ export class LeaveAttendanceService {
       action: `shift_swap.${dto.status}`,
       title: `Shift change ${dto.status}`,
       message: `Shift change to ${req.requestedShift?.name ?? 'requested shift'} on ${req.swapDate} was ${dto.status}.`,
-      link: '/leave-attendance',
+      link: '/attendance',
       actor,
       entity: 'shift_swap',
       entityId: id,
@@ -1227,23 +1543,28 @@ export class LeaveAttendanceService {
 
   async createHoliday(actor: AuthUser, dto: SaveHolidayDto, meta: RequestMeta) {
     const saved = await this.holidayRepo.save(this.holidayRepo.create(dto as Partial<Holiday>));
-    await this.audit.log({ action: 'holiday.create', actor, entity: 'holiday', entityId: saved.id, after: toPlain(saved), meta });
-    return saved;
+    const recalc = await this.recalculateAttendanceRecords({ dates: [saved.date] });
+    await this.audit.log({ action: 'holiday.create', actor, entity: 'holiday', entityId: saved.id, after: { ...toPlain(saved), recalculated: recalc.recalculated }, meta });
+    return { ...saved, recalculated: recalc.recalculated };
   }
 
   async updateHoliday(actor: AuthUser, id: string, dto: UpdateHolidayDto, meta: RequestMeta) {
     const h = await this.holidayRepo.findOneBy({ id });
     if (!h) throw new NotFoundException('Holiday not found');
+    const prevDate = h.date;
     Object.assign(h, Object.fromEntries(Object.entries(dto).filter(([, v]) => v !== undefined)));
     const saved = await this.holidayRepo.save(h);
-    await this.audit.log({ action: 'holiday.update', actor, entity: 'holiday', entityId: id, after: toPlain(saved), meta });
-    return saved;
+    const recalc = await this.recalculateAttendanceRecords({ dates: [...new Set([prevDate, saved.date])] });
+    await this.audit.log({ action: 'holiday.update', actor, entity: 'holiday', entityId: id, after: { ...toPlain(saved), recalculated: recalc.recalculated }, meta });
+    return { ...saved, recalculated: recalc.recalculated };
   }
 
   async deleteHoliday(actor: AuthUser, id: string, meta: RequestMeta) {
     const h = await this.holidayRepo.findOneBy({ id });
     if (!h) throw new NotFoundException('Holiday not found');
+    const oldDate = h.date;
     await this.holidayRepo.remove(h);
+    await this.recalculateAttendanceRecords({ dates: [oldDate] });
     await this.audit.log({ action: 'holiday.delete', actor, entity: 'holiday', entityId: id, before: toPlain(h), meta });
   }
 
@@ -1255,8 +1576,9 @@ export class LeaveAttendanceService {
 
   async createOvertimeRule(actor: AuthUser, dto: SaveOvertimeRuleDto, meta: RequestMeta) {
     const saved = await this.otRuleRepo.save(this.otRuleRepo.create(dto as Partial<OvertimeRule>));
-    await this.audit.log({ action: 'overtime_rule.create', actor, entity: 'overtime_rule', entityId: saved.id, after: toPlain(saved), meta });
-    return saved;
+    const recalc = await this.recalculateAttendanceRecords();
+    await this.audit.log({ action: 'overtime_rule.create', actor, entity: 'overtime_rule', entityId: saved.id, after: { ...toPlain(saved), recalculated: recalc.recalculated }, meta });
+    return { ...saved, recalculated: recalc.recalculated };
   }
 
   async updateOvertimeRule(actor: AuthUser, id: string, dto: UpdateOvertimeRuleDto, meta: RequestMeta) {
@@ -1264,14 +1586,15 @@ export class LeaveAttendanceService {
     if (!r) throw new NotFoundException('Overtime rule not found');
     Object.assign(r, Object.fromEntries(Object.entries(dto).filter(([, v]) => v !== undefined)));
     const saved = await this.otRuleRepo.save(r);
-    await this.audit.log({ action: 'overtime_rule.update', actor, entity: 'overtime_rule', entityId: id, after: toPlain(saved), meta });
-    return saved;
+    const recalc = await this.recalculateAttendanceRecords();
+    await this.audit.log({ action: 'overtime_rule.update', actor, entity: 'overtime_rule', entityId: id, after: { ...toPlain(saved), recalculated: recalc.recalculated }, meta });
+    return { ...saved, recalculated: recalc.recalculated };
   }
 
   async listOvertimeRequests(user: AuthUser, month?: string) {
     const qb = this.otReqRepo
       .createQueryBuilder('ot')
-      .leftJoinAndSelect('ot.employee', 'e')
+      .innerJoinAndSelect('ot.employee', 'e', 'e.deletedAt IS NULL')
       .leftJoinAndSelect('e.department', 'd');
     await this.scope.apply(qb as never, 'e', user);
     if (month) {
@@ -1342,7 +1665,7 @@ export class LeaveAttendanceService {
       action: 'overtime.submitted',
       title: 'Overtime request submitted',
       message: `${empName(emp)} (${emp.employeeNo}) requested ${dto.hours}h overtime on ${dto.date} (${dayType}, ${rateMultiplier}x).`,
-      link: '/leave-attendance',
+      link: '/attendance',
       actor,
       entity: 'overtime_request',
       entityId: saved.id,
@@ -1376,7 +1699,7 @@ export class LeaveAttendanceService {
       action: `overtime.${dto.status}`,
       title: `Overtime request ${dto.status}`,
       message: `Your ${req.hours}h overtime request for ${req.date} was ${dto.status}.`,
-      link: '/leave-attendance',
+      link: '/attendance',
       actor,
       entity: 'overtime_request',
       entityId: id,
@@ -1386,11 +1709,76 @@ export class LeaveAttendanceService {
 
   // ==================== Attendance: Web Check-In/Out, Biometric, Manual, Corrections (B.1 & B.3) ====================
 
+  private extractMainAddress(raw: string | null | undefined, maxLen = 42): string {
+    if (!raw) return '';
+    const withoutCoords = raw.replace(/\s*\(-?\d+\.\d+,\s*-?\d+\.\d+\)\s*$/, '').trim();
+    if (!withoutCoords) return raw.trim().slice(0, maxLen);
+    if (/^GPS\b/i.test(withoutCoords)) return raw.trim().slice(0, maxLen);
+    const noiseRe = /^(bangladesh|\d{4,6}|.*\b(division|district|metropolitan|zila|upazila)\b.*)$/i;
+    const parts = withoutCoords
+      .split(',')
+      .map((p) => p.replace(/…$/, '').trim())
+      .filter((p) => p.length > 0 && !noiseRe.test(p));
+    const unique: string[] = [];
+    for (const p of parts) {
+      if (!unique.some((u) => u.toLowerCase() === p.toLowerCase())) unique.push(p);
+      if (unique.length >= 3) break;
+    }
+    const short = unique.length ? unique.join(', ') : withoutCoords;
+    return short.length > maxLen ? `${short.slice(0, maxLen - 1).trimEnd()}…` : short;
+  }
+
+  private async resolveGpsAddress(lat: number, lng: number, fallbackLabel?: string): Promise<string> {
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      throw new BadRequestException('Valid GPS coordinates are required to check in or check out. Please enable location access.');
+    }
+    const coordTag = `(${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+    const formatCap = (label: string) => {
+      const compact = this.extractMainAddress(label, 70);
+      if (!compact || /^GPS\b/i.test(compact)) return `GPS ${coordTag}`;
+      return `${compact} ${coordTag}`.slice(0, 255);
+    };
+
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}&zoom=18&addressdetails=1`;
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'SmartPropertiesHR/1.0', 'Accept-Language': 'en' },
+        signal: AbortSignal.timeout(3500),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          display_name?: string;
+          address?: {
+            road?: string;
+            neighbourhood?: string;
+            quarter?: string;
+            suburb?: string;
+            city_district?: string;
+            city?: string;
+            town?: string;
+            village?: string;
+          };
+        };
+        const a = json?.address;
+        const structured = a
+          ? [a.road, a.neighbourhood ?? a.quarter ?? a.suburb, a.city ?? a.town ?? a.village ?? a.city_district]
+              .filter(Boolean)
+              .join(', ')
+          : '';
+        if (structured) return formatCap(structured);
+        if (json?.display_name) return formatCap(json.display_name);
+      }
+    } catch {
+      // Fall back cleanly if outbound network / geocoding is unavailable
+    }
+    return fallbackLabel ? formatCap(fallbackLabel) : `GPS ${coordTag}`;
+  }
+
   async webCheckIn(actor: AuthUser, dto: WebCheckDto, meta: RequestMeta) {
     if (!actor.employeeId) throw new BadRequestException('Your account is not linked to an employee profile');
     const emp = await this.employeeRepo.findOneByOrFail({ id: actor.employeeId });
-    const dateStr = today();
-    const nowTime = new Date().toTimeString().slice(0, 8);
+    const resolvedLocation = await this.resolveGpsAddress(dto.latitude, dto.longitude, dto.location);
+    const { date: dateStr, time: nowTime } = localDateTime();
 
     const existing = await this.attendanceRepo.findOneBy({ employeeId: emp.id, date: dateStr });
     if (existing?.checkIn) throw new ConflictException(`Already checked in today at ${existing.checkIn}`);
@@ -1416,7 +1804,7 @@ export class LeaveAttendanceService {
     record.source = AttendanceSource.WEB;
     record.checkIn = nowTime;
     record.checkInIp = meta.ip ?? null;
-    record.checkInLocation = dto.location ?? null;
+    record.checkInLocation = resolvedLocation;
     record.status = evalRes.status;
     record.lateMinutes = evalRes.lateMinutes;
     if (dto.remarks) record.remarks = dto.remarks;
@@ -1433,8 +1821,8 @@ export class LeaveAttendanceService {
   async webCheckOut(actor: AuthUser, dto: WebCheckDto, meta: RequestMeta) {
     if (!actor.employeeId) throw new BadRequestException('Your account is not linked to an employee profile');
     const emp = await this.employeeRepo.findOneByOrFail({ id: actor.employeeId });
-    const dateStr = today();
-    const nowTime = new Date().toTimeString().slice(0, 8);
+    const resolvedLocation = await this.resolveGpsAddress(dto.latitude, dto.longitude, dto.location);
+    const { date: dateStr, time: nowTime } = localDateTime();
 
     const record = await this.attendanceRepo.findOneBy({ employeeId: emp.id, date: dateStr });
     if (!record || !record.checkIn) throw new BadRequestException('Please check in before checking out');
@@ -1463,7 +1851,7 @@ export class LeaveAttendanceService {
 
     record.checkOut = nowTime;
     record.checkOutIp = meta.ip ?? null;
-    record.checkOutLocation = dto.location ?? record.checkOutLocation;
+    record.checkOutLocation = resolvedLocation;
     record.workHours = evalRes.workHours;
     record.overtimeHours = evalRes.overtimeHours;
     record.earlyLeaveMinutes = record.isExempt ? 0 : evalRes.earlyLeaveMinutes;
@@ -1563,10 +1951,17 @@ export class LeaveAttendanceService {
     const dayType = dayTypeForDate(dto.date, shiftTiming.weeklyOffDays, holidays);
     const evalRes = dto.checkIn ? evaluateShiftAttendance({ checkIn: dto.checkIn, checkOut: dto.checkOut, shift: shiftTiming, dayType, otPolicy: otRule }) : null;
 
+    const computedStatus =
+      evalRes &&
+      !dto.isExempt &&
+      (dto.status === AttendanceStatus.PRESENT || dto.status === AttendanceStatus.LATE)
+        ? evalRes.status
+        : dto.status;
+
     const record = this.attendanceRepo.create({
       employeeId: emp.id,
       date: dto.date,
-      status: dto.status,
+      status: computedStatus,
       source: dto.source ?? AttendanceSource.MANUAL,
       shiftId: shift?.id ?? null,
       checkIn: dto.checkIn ?? null,
@@ -1618,8 +2013,49 @@ export class LeaveAttendanceService {
     await this.loadScopedEmployee(record.employeeId, actor);
     const before = toPlain(record);
 
+    const prevCheckIn = record.checkIn;
+    const prevCheckOut = record.checkOut;
+    const prevShiftId = record.shiftId;
+    const prevExempt = record.isExempt;
+
     Object.assign(record, Object.fromEntries(Object.entries(dto).filter(([, v]) => v !== undefined)));
-    if (dto.isExempt) {
+
+    const timingsChanged =
+      record.checkIn !== prevCheckIn ||
+      record.checkOut !== prevCheckOut ||
+      record.shiftId !== prevShiftId ||
+      (prevExempt && !record.isExempt);
+
+    if (timingsChanged && (record.checkIn || record.checkOut)) {
+      const shift = record.shiftId
+        ? await this.shiftRepo.findOneBy({ id: record.shiftId })
+        : await this.getEffectiveShift(record.employeeId, record.date);
+      const holidays = await this.getHolidaySet(record.date, record.date, record.employee?.workLocation);
+      const otRule = record.employee ? await this.getOtRuleForEmployee(record.employee) : null;
+      const shiftTiming = this.shiftToTiming(shift);
+      const dayType = dayTypeForDate(record.date, shiftTiming.weeklyOffDays, holidays);
+      const evalRes = evaluateShiftAttendance({
+        checkIn: record.checkIn,
+        checkOut: record.checkOut,
+        shift: shiftTiming,
+        dayType,
+        otPolicy: otRule,
+      });
+      if (dto.workHours === undefined) record.workHours = evalRes.workHours;
+      if (dto.overtimeHours === undefined) record.overtimeHours = evalRes.overtimeHours;
+      if (!record.isExempt) {
+        record.lateMinutes = evalRes.lateMinutes;
+        record.earlyLeaveMinutes = evalRes.earlyLeaveMinutes;
+        const explicitNonPunchStatus =
+          dto.status !== undefined &&
+          [AttendanceStatus.ON_LEAVE, AttendanceStatus.HOLIDAY, AttendanceStatus.WEEKEND, AttendanceStatus.ABSENT].includes(dto.status);
+        if (!explicitNonPunchStatus) {
+          record.status = evalRes.status;
+        }
+      }
+    }
+
+    if (record.isExempt) {
       record.lateMinutes = 0;
       record.earlyLeaveMinutes = 0;
     }
@@ -1630,7 +2066,7 @@ export class LeaveAttendanceService {
       action: 'attendance.updated',
       title: 'Attendance record updated',
       message: `Your attendance for ${record.date} was updated to ${record.status} by ${actor.email}.`,
-      link: '/leave-attendance',
+      link: '/attendance',
       actor,
       entity: 'attendance_record',
       entityId: saved.id,
@@ -1651,7 +2087,7 @@ export class LeaveAttendanceService {
     const { page = 1, limit = 50, search, employeeId, departmentId, designationId, status, date, month, fromDate, toDate } = query;
     const qb = this.attendanceRepo
       .createQueryBuilder('a')
-      .leftJoinAndSelect('a.employee', 'e')
+      .innerJoinAndSelect('a.employee', 'e', 'e.deletedAt IS NULL')
       .leftJoinAndSelect('e.department', 'd')
       .leftJoinAndSelect('e.designation', 'desig');
 
@@ -1681,7 +2117,7 @@ export class LeaveAttendanceService {
   async listCorrections(user: AuthUser) {
     const qb = this.corrRepo
       .createQueryBuilder('c')
-      .leftJoinAndSelect('c.employee', 'e')
+      .innerJoinAndSelect('c.employee', 'e', 'e.deletedAt IS NULL')
       .leftJoinAndSelect('e.department', 'd');
     await this.scope.apply(qb as never, 'e', user);
     const rows = await qb.orderBy('c.createdAt', 'DESC').getMany();
@@ -1718,7 +2154,7 @@ export class LeaveAttendanceService {
       action: 'attendance_correction.submitted',
       title: dto.kind === CorrectionKind.CORRECTION ? 'Attendance correction requested' : 'Late/early exemption requested',
       message: `${empName(emp)} (${emp.employeeNo}) submitted a ${dto.kind.replace('_', ' ')} request for ${dto.date}.`,
-      link: '/leave-attendance',
+      link: '/attendance',
       actor,
       entity: 'attendance_correction',
       entityId: saved.id,
@@ -1788,7 +2224,7 @@ export class LeaveAttendanceService {
       action: `attendance_correction.${dto.status}`,
       title: `Attendance ${corr.kind.replace('_', ' ')} ${dto.status}`,
       message: `Your request for ${corr.date} was ${dto.status}${dto.reviewNote ? `: ${dto.reviewNote}` : '.'}`,
-      link: '/leave-attendance',
+      link: '/attendance',
       actor,
       entity: 'attendance_correction',
       entityId: id,
@@ -1907,14 +2343,14 @@ export class LeaveAttendanceService {
     const m = monthRange(month);
     const qb = this.leaveRepo
       .createQueryBuilder('l')
-      .leftJoinAndSelect('l.employee', 'e')
+      .innerJoinAndSelect('l.employee', 'e', 'e.deletedAt IS NULL')
       .leftJoinAndSelect('e.department', 'd')
       .where('l.fromDate <= :to AND l.toDate >= :from', { from: m.from, to: m.to });
     await this.scope.apply(qb as never, 'e', user);
 
     const attQb = this.attendanceRepo
       .createQueryBuilder('a')
-      .leftJoin('a.employee', 'e')
+      .innerJoin('a.employee', 'e', 'e.deletedAt IS NULL')
       .where('a.date BETWEEN :from AND :to', { from: m.from, to: m.to });
     await this.scope.apply(attQb as never, 'e', user);
 
@@ -2054,7 +2490,7 @@ export class LeaveAttendanceService {
       const year = Number(month.slice(0, 4));
       const qb = this.balanceRepo
         .createQueryBuilder('b')
-        .leftJoinAndSelect('b.employee', 'e')
+        .innerJoinAndSelect('b.employee', 'e', 'e.deletedAt IS NULL')
         .leftJoinAndSelect('e.department', 'd')
         .leftJoinAndSelect('e.designation', 'desig')
         .where('b.year = :year', { year });
@@ -2089,7 +2525,7 @@ export class LeaveAttendanceService {
     if (report === 'overtime') {
       const qb = this.otReqRepo
         .createQueryBuilder('ot')
-        .leftJoinAndSelect('ot.employee', 'e')
+        .innerJoinAndSelect('ot.employee', 'e', 'e.deletedAt IS NULL')
         .leftJoinAndSelect('e.department', 'd')
         .where('ot.date BETWEEN :from AND :to', { from: fromDate, to: toDate });
       await this.scope.apply(qb as never, 'e', user);
@@ -2111,7 +2547,7 @@ export class LeaveAttendanceService {
       const qb = this.shiftAssignRepo
         .createQueryBuilder('sa')
         .leftJoinAndSelect('sa.shift', 's')
-        .leftJoinAndSelect('sa.employee', 'e')
+        .innerJoinAndSelect('sa.employee', 'e', 'e.deletedAt IS NULL')
         .leftJoinAndSelect('e.department', 'd');
       await this.scope.apply(qb as never, 'e', user);
       if (f.departmentId) qb.andWhere('e.departmentId = :did', { did: f.departmentId });
@@ -2132,7 +2568,7 @@ export class LeaveAttendanceService {
     // daily, late_early, absent
     const qb = this.attendanceRepo
       .createQueryBuilder('a')
-      .leftJoinAndSelect('a.employee', 'e')
+      .innerJoinAndSelect('a.employee', 'e', 'e.deletedAt IS NULL')
       .leftJoinAndSelect('e.department', 'd')
       .leftJoinAndSelect('e.designation', 'desig')
       .where('a.date BETWEEN :from AND :to', { from: fromDate, to: toDate });
@@ -2151,11 +2587,18 @@ export class LeaveAttendanceService {
     };
     return {
       title: titleMap[report] ?? 'Attendance Report',
-      headers: ['Date', 'Employee ID', 'Name', 'Department', 'Source', 'Status', 'Check In', 'Check Out', 'Work Hrs', 'Late', 'Early', 'OT Hrs', 'Exempt'],
-      widths: [12, 13, 20, 16, 10, 11, 10, 10, 9, 9, 9, 8, 8],
+      headers: [
+        'Date', 'Employee ID', 'Name', 'Department', 'Source', 'Status',
+        'Check In', 'Check Out', 'Check-In Location', 'Check-Out Location',
+        'Work Hrs', 'Late', 'Early', 'OT Hrs', 'Exempt',
+      ],
+      widths: [11, 12, 18, 14, 9, 10, 9, 9, 22, 22, 8, 8, 8, 7, 7],
       rows: rows.map((r) => [
         r.date, r.employee?.employeeNo ?? '', empName(r.employee), r.employee?.department?.name ?? '', r.source, r.status,
-        r.checkIn ?? '', r.checkOut ?? '', formatWorkHours(r.workHours), formatLateEarly(r.lateMinutes), formatLateEarly(r.earlyLeaveMinutes), r.overtimeHours, r.isExempt ? 'Yes' : 'No',
+        r.checkIn ?? '', r.checkOut ?? '',
+        this.extractMainAddress(r.checkInLocation, 36),
+        this.extractMainAddress(r.checkOutLocation, 36),
+        formatWorkHours(r.workHours), formatLateEarly(r.lateMinutes), formatLateEarly(r.earlyLeaveMinutes), r.overtimeHours, r.isExempt ? 'Yes' : 'No',
       ]),
     };
   }
@@ -2198,7 +2641,9 @@ export class LeaveAttendanceService {
     const balance = await this.balanceRepo.findOneBy({ employeeId, year: y, type });
     if (!balance) {
       if (allowNegative) return;
-      throw new BadRequestException(`No leave balance configured for ${LEAVE_LABELS[type] ?? type} in ${year}`);
+      throw new BadRequestException(
+        `No leave balance configured for ${LEAVE_LABELS[type] ?? type} in ${year}. Please configure its Leave Policy or run Provision Yearly Leave Balances.`,
+      );
     }
     if (!allowNegative && toNum(balance.balance) < days) {
       throw new BadRequestException(`Insufficient ${LEAVE_LABELS[type] ?? type} balance (available: ${balance.balance}, requested: ${days})`);
@@ -2228,21 +2673,26 @@ export class LeaveAttendanceService {
   }
 
   private async createAttendanceForLeave(m: EntityManager, leave: LeaveRequest) {
-    const shift = await this.getEffectiveShift(leave.employeeId, leave.fromDate);
+    const startStr = leave.approvedFromDate ?? leave.fromDate;
+    const endStr = leave.approvedToDate ?? leave.toDate;
+    const shift = await this.getEffectiveShift(leave.employeeId, startStr);
     const weeklyOff = shift?.weeklyOffDays ?? DEFAULT_SHIFT.weeklyOffDays;
-    const holidays = await this.getHolidaySet(leave.fromDate, leave.toDate, leave.employee?.workLocation);
+    const holidays = await this.getHolidaySet(startStr, endStr, leave.employee?.workLocation);
 
-    const start = new Date(`${leave.fromDate}T00:00:00Z`);
-    const end = new Date(`${leave.toDate}T00:00:00Z`);
-    for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
+    let remaining = round2(toNum(leave.days));
+    const start = new Date(`${startStr}T00:00:00Z`);
+    const end = new Date(`${endStr}T00:00:00Z`);
+    for (let d = new Date(start); d <= end && remaining > 0; d.setUTCDate(d.getUTCDate() + 1)) {
       const dateStr = d.toISOString().slice(0, 10);
       if (dayTypeForDate(dateStr, weeklyOff, holidays) !== 'weekday') continue;
+      const isHalf = leave.isHalfDay || remaining === 0.5;
+      remaining = round2(remaining - (isHalf ? 0.5 : 1));
       const existing = await m.findOneBy(AttendanceRecord, { employeeId: leave.employeeId, date: dateStr });
       if (!existing) {
         const rec = m.create(AttendanceRecord, {
           employeeId: leave.employeeId,
           date: dateStr,
-          status: leave.isHalfDay ? AttendanceStatus.HALF_DAY : AttendanceStatus.ON_LEAVE,
+          status: isHalf ? AttendanceStatus.HALF_DAY : AttendanceStatus.ON_LEAVE,
           source: AttendanceSource.MANUAL,
           leaveRequestId: leave.id,
           recordedBy: leave.approvedBy,

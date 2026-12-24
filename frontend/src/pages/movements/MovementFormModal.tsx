@@ -13,6 +13,7 @@ interface DraftEntry {
   purpose: string;
   transportModes: string[];
   officeVehicleUsed: boolean;
+  isFixedConveyance: boolean;
   showDeviation: boolean;
   deviationNote: string;
   amount: string;
@@ -34,6 +35,7 @@ function newDraftEntry(date: string): DraftEntry {
     purpose: '',
     transportModes: [],
     officeVehicleUsed: false,
+    isFixedConveyance: false,
     showDeviation: false,
     deviationNote: '',
     amount: '0',
@@ -69,6 +71,7 @@ export default function MovementFormModal({
           purpose: e.purpose,
           transportModes: e.transportModes,
           officeVehicleUsed: e.officeVehicleUsed,
+          isFixedConveyance: !!e.isFixedConveyance,
           showDeviation: !!e.deviationNote,
           deviationNote: e.deviationNote ?? '',
           amount: String(e.amount),
@@ -98,9 +101,11 @@ export default function MovementFormModal({
   );
 
   const totalAmount = entries.reduce(
-    (sum, r) => sum + (r.officeVehicleUsed ? 0 : Math.max(0, Number(r.amount) || 0)),
+    (sum, r) => sum + (r.officeVehicleUsed || r.isFixedConveyance ? 0 : Math.max(0, Number(r.amount) || 0)),
     0,
   );
+  const hasFixed = entries.some((r) => r.isFixedConveyance);
+  const allFixed = entries.length > 0 && entries.every((r) => r.isFixedConveyance);
 
   const saveMut = useMutation({
     mutationFn: async () => {
@@ -116,8 +121,9 @@ export default function MovementFormModal({
           purpose: r.purpose.trim(),
           transportModes: r.officeVehicleUsed ? [] : r.transportModes,
           officeVehicleUsed: r.officeVehicleUsed,
+          isFixedConveyance: !r.officeVehicleUsed && r.isFixedConveyance,
           deviationNote: r.deviationNote.trim() || undefined,
-          amount: r.officeVehicleUsed ? 0 : Math.max(0, Number(r.amount) || 0),
+          amount: r.officeVehicleUsed || r.isFixedConveyance ? 0 : Math.max(0, Number(r.amount) || 0),
           attachmentUrl: r.attachmentUrl || undefined,
         })),
       };
@@ -178,7 +184,7 @@ export default function MovementFormModal({
       footer={
         <>
           <div style={{ marginRight: 'auto', fontWeight: 700 }} className="mono">
-            Total Conveyance: BDT {totalAmount.toFixed(2)}
+            Total Conveyance: {allFixed && totalAmount === 0 ? 'Fixed' : `BDT ${totalAmount.toFixed(2)}${hasFixed ? ' + Fixed' : ''}`}
           </div>
           <button type="button" className="btn" onClick={onClose} disabled={saveMut.isPending}>
             Cancel
@@ -280,10 +286,25 @@ export default function MovementFormModal({
                   <label className="check-inline">
                     <input
                       type="checkbox"
+                      checked={row.isFixedConveyance}
+                      onChange={(e) =>
+                        updateRow(idx, {
+                          isFixedConveyance: e.target.checked,
+                          officeVehicleUsed: e.target.checked ? false : row.officeVehicleUsed,
+                          amount: e.target.checked ? '0' : row.amount,
+                        })
+                      }
+                    />
+                    <span>Fixed conveyance</span>
+                  </label>
+                  <label className="check-inline">
+                    <input
+                      type="checkbox"
                       checked={row.officeVehicleUsed}
                       onChange={(e) =>
                         updateRow(idx, {
                           officeVehicleUsed: e.target.checked,
+                          isFixedConveyance: e.target.checked ? false : row.isFixedConveyance,
                           amount: e.target.checked ? '0' : row.amount,
                         })
                       }
@@ -313,16 +334,28 @@ export default function MovementFormModal({
                   />
                 </Field>
                 <Field label="Amount (BDT)" htmlFor={`me-amt-${idx}`}>
-                  <input
-                    id={`me-amt-${idx}`}
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    disabled={row.officeVehicleUsed}
-                    value={row.officeVehicleUsed ? '0' : row.amount}
-                    onChange={(e) => updateRow(idx, { amount: e.target.value })}
-                    required
-                  />
+                  {row.isFixedConveyance ? (
+                    <input
+                      id={`me-amt-${idx}`}
+                      type="text"
+                      value="Fixed"
+                      readOnly
+                      disabled
+                      aria-label="Fixed conveyance"
+                      style={{ fontWeight: 600 }}
+                    />
+                  ) : (
+                    <input
+                      id={`me-amt-${idx}`}
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      disabled={row.officeVehicleUsed}
+                      value={row.officeVehicleUsed ? '0' : row.amount}
+                      onChange={(e) => updateRow(idx, { amount: e.target.value })}
+                      required
+                    />
+                  )}
                 </Field>
                 <Field label="From" htmlFor={`me-from-${idx}`}>
                   <input

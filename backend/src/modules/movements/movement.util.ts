@@ -11,7 +11,8 @@ export interface TransportRuleLike {
 export interface EntryCalculationInput {
   transportModes?: string[];
   officeVehicleUsed?: boolean;
-  amount: number;
+  isFixedConveyance?: boolean;
+  amount?: number;
 }
 
 export const FALLBACK_ALLOWED_MODES = ['Bus', 'Rickshaw', 'Autorickshaw'];
@@ -73,13 +74,15 @@ export function matchTransportRule(
 export function normalizeMovementEntry<T extends EntryCalculationInput>(entry: T): {
   transportModes: string[];
   officeVehicleUsed: boolean;
+  isFixedConveyance: boolean;
   amount: number;
 } {
   const officeVehicleUsed = !!entry.officeVehicleUsed;
+  const isFixedConveyance = !officeVehicleUsed && !!entry.isFixedConveyance;
   const modes = [...new Set((entry.transportModes ?? []).map((m) => m.trim()).filter(Boolean))];
   const transportModes = officeVehicleUsed ? (modes.length ? modes : ['Office Vehicle']) : modes;
-  const amount = officeVehicleUsed ? 0 : Math.max(0, round2(Number(entry.amount || 0)));
-  return { transportModes, officeVehicleUsed, amount };
+  const amount = officeVehicleUsed || isFixedConveyance ? 0 : Math.max(0, round2(Number(entry.amount || 0)));
+  return { transportModes, officeVehicleUsed, isFixedConveyance, amount };
 }
 
 export function computeMovementTotal(entries: EntryCalculationInput[]): number {

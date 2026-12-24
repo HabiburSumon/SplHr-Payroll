@@ -70,7 +70,7 @@ function Tracker() {
                     <tr key={r.id}>
                       <td className="mono">{r.reqNo}</td>
                       <td>{formatDate(r.requisitionDate)}</td>
-                      <td><strong>{r.position}</strong> {r.critical && <Badge tone="red">Critical</Badge>}<div className="muted small">{[r.business?.code, r.unit?.name, r.gradeLevel].filter(Boolean).join(' · ')}</div></td>
+                      <td><strong>{r.position}</strong> {r.critical && <Badge tone="red">Critical</Badge>}{r.business?.code && <div className="muted small">{r.business.code}</div>}</td>
                       <td>{r.department.name}</td>
                       <td className="right mono">{r.vacancyQty}</td>
                       <td>{r.recruitmentOwner ?? '—'}</td>
@@ -101,15 +101,14 @@ function RequisitionModal({ r, onClose }: { r: Requisition | null; onClose: () =
   const departments = useDepartments();
   const businesses = useQuery({ queryKey: ['businesses'], queryFn: async () => (await api.get<Business[]>('/businesses')).data });
   const init = useMemo<Draft>(() => ({
-    requisitionDate: r?.requisitionDate ?? new Date().toISOString().slice(0, 10), businessId: r?.businessId ?? '', unitId: r?.unitId ?? '', departmentId: r?.departmentId ?? '',
-    position: r?.position ?? '', gradeLevel: r?.gradeLevel ?? '', vacancyQty: String(r?.vacancyQty ?? 1), requestedBy: r?.requestedBy ?? '', recruitmentOwner: r?.recruitmentOwner ?? '',
+    requisitionDate: r?.requisitionDate ?? new Date().toISOString().slice(0, 10), businessId: r?.businessId ?? '', departmentId: r?.departmentId ?? '',
+    position: r?.position ?? '', vacancyQty: String(r?.vacancyQty ?? 1), requestedBy: r?.requestedBy ?? '', recruitmentOwner: r?.recruitmentOwner ?? '',
     critical: r?.critical ?? false, source: r?.source ?? '', jobCircularDate: r?.jobCircularDate ?? '', cvShortlistedDate: r?.cvShortlistedDate ?? '', firstInterviewDate: r?.firstInterviewDate ?? '',
     secondInterviewDate: r?.secondInterviewDate ?? '', offerDate: r?.offerDate ?? '', offerDecision: r?.offerDecision ?? '', joiningDate: r?.joiningDate ?? '', status: r?.status ?? 'open',
     delayReason: r?.delayReason ?? '', remarks: r?.remarks ?? '',
   }), [r]);
   const [d, setD] = useState<Draft>(init);
-  const set = (k: string, v: string | boolean) => setD((p) => ({ ...p, [k]: v, ...(k === 'businessId' ? { unitId: '' } : {}) }));
-  const units = businesses.data?.find((b) => b.id === d.businessId)?.units.filter((u) => u.isActive) ?? [];
+  const set = (k: string, v: string | boolean) => setD((p) => ({ ...p, [k]: v }));
   const save = useMutation({
     mutationFn: async () => {
       const body: Record<string, unknown> = {};
@@ -135,10 +134,7 @@ function RequisitionModal({ r, onClose }: { r: Requisition | null; onClose: () =
             <select id="r-dept" value={String(d.departmentId)} onChange={(e) => set('departmentId', e.target.value)}><option value="">Select</option>{departments.data?.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
           <div className="field"><label htmlFor="r-biz">Business</label>
             <select id="r-biz" value={String(d.businessId)} onChange={(e) => set('businessId', e.target.value)}><option value="">—</option>{businesses.data?.map((x) => <option key={x.id} value={x.id}>{x.name} ({x.code})</option>)}</select></div>
-          <div className="field"><label htmlFor="r-unit">Unit</label>
-            <select id="r-unit" value={String(d.unitId)} onChange={(e) => set('unitId', e.target.value)} disabled={!d.businessId}><option value="">—</option>{units.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
           {T('position', 'Position *')}
-          {T('gradeLevel', 'Grade / level', 'text', { placeholder: 'Executive, Mid-Level, Senior' })}
           {T('vacancyQty', 'Vacancy quantity *', 'number', { min: 1 })}
           {T('requestedBy', 'Requested by *')}
           {T('recruitmentOwner', 'Recruitment owner')}

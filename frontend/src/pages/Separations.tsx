@@ -66,7 +66,7 @@ function Records() {
               <thead><tr><th>Employee</th><th>Department</th><th>Resigned</th><th>Last day</th><th>Service</th><th>Reason</th><th>Category</th><th>Flags</th><th>Status</th><th /></tr></thead>
               <tbody>{q.data!.data.map((r) => (
                 <tr key={r.id}>
-                  <td><strong>{r.snapshot.name}</strong> <span className="muted mono small">{r.snapshot.employeeNo}</span><div className="muted small">{[r.snapshot.designation, r.snapshot.grade, r.snapshot.business, r.snapshot.unit].filter(Boolean).join(' · ')}</div></td>
+                  <td><strong>{r.snapshot.name}</strong> <span className="muted mono small">{r.snapshot.employeeNo}</span><div className="muted small">{[r.snapshot.designation, r.snapshot.business].filter(Boolean).join(' · ')}</div></td>
                   <td>{r.snapshot.department ?? '—'}<div className="muted small">{r.snapshot.manager ? `Mgr: ${r.snapshot.manager}` : ''}</div></td>
                   <td>{formatDate(r.resignationDate)}</td><td>{formatDate(r.lastWorkingDate)}</td><td>{r.lengthOfService}</td>
                   <td>{label(r.reasonForLeaving)}{r.remarks && <div className="muted small">{r.remarks}</div>}</td>

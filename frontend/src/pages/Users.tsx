@@ -11,12 +11,14 @@ export default function Users() {
   const { can, user: me } = useAuth();
   const qc = useQueryClient();
   const write = can('user:write');
+  const canDelete = can('user:delete');
   const [text, setText] = useState('');
   const search = useDebounced(text);
   const [page, setPage] = useState(1);
   const [secret, setSecret] = useState<{ email: string; password: string } | null>(null);
   const [editing, setEditing] = useState<UserRow | null>(null);
   const [resetting, setResetting] = useState<UserRow | null>(null);
+  const [deleting, setDeleting] = useState<UserRow | null>(null);
   const [creating, setCreating] = useState(false);
 
   const q = useQuery({
@@ -28,6 +30,10 @@ export default function Users() {
   const reset = useMutation({
     mutationFn: async (u: UserRow) => (await api.post<{ temporaryPassword: string }>(`/users/${u.id}/reset-password`)).data,
     onSuccess: (r, u) => { setResetting(null); setSecret({ email: u.email, password: r.temporaryPassword }); qc.invalidateQueries({ queryKey: ['users'] }); },
+  });
+  const del = useMutation({
+    mutationFn: async (u: UserRow) => api.delete(`/users/${u.id}`),
+    onSuccess: () => { setDeleting(null); qc.invalidateQueries({ queryKey: ['users'] }); },
   });
   const locked = (u: UserRow) => !!u.lockedUntil && new Date(u.lockedUntil) > new Date();
 
@@ -55,11 +61,14 @@ export default function Users() {
                       </td>
                       <td className="small">{formatDateTime(u.lastLoginAt)}</td>
                       <td className="right">
-                        {write && (
+                        {(write || canDelete) && (
                           <span className="actions" style={{ justifyContent: 'flex-end' }}>
-                            {locked(u) && <button className="btn sm" onClick={() => unlock.mutate(u)}>Unlock</button>}
-                            <button className="btn sm" onClick={() => setResetting(u)}>Reset password</button>
-                            <button className="btn sm" onClick={() => setEditing(u)}>Edit</button>
+                            {write && locked(u) && <button className="btn sm" onClick={() => unlock.mutate(u)}>Unlock</button>}
+                            {write && <button className="btn sm" onClick={() => setResetting(u)}>Reset password</button>}
+                            {write && <button className="btn sm" onClick={() => setEditing(u)}>Edit</button>}
+                            {canDelete && u.id !== me?.id && (
+                              <button className="btn sm danger" onClick={() => setDeleting(u)}>Delete</button>
+                            )}
                           </span>
                         )}
                       </td>
@@ -78,6 +87,11 @@ export default function Users() {
         <ConfirmDialog title="Reset password" confirmLabel="Reset" busy={reset.isPending} error={reset.isError ? errorMessage(reset.error) : null}
           message={`Generate a new temporary password for ${resetting.email}? They will be signed out everywhere and must choose a new password at next sign-in.`}
           onConfirm={() => reset.mutate(resetting)} onClose={() => { setResetting(null); reset.reset(); }} />
+      )}
+      {deleting && (
+        <ConfirmDialog title="Delete user" confirmLabel="Delete" danger busy={del.isPending} error={del.isError ? errorMessage(del.error) : null}
+          message={`Permanently delete user account ${deleting.email}? Their active sessions will be revoked. This cannot be undone.`}
+          onConfirm={() => del.mutate(deleting)} onClose={() => { setDeleting(null); del.reset(); }} />
       )}
       {secret && (
         <Modal title="Temporary password" onClose={() => setSecret(null)} footer={<button className="btn primary" onClick={() => setSecret(null)}>Done</button>}>

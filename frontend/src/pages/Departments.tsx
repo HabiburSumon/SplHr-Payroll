@@ -154,7 +154,7 @@ function DepartmentEmployeesPanel({ dept }: { dept: DepartmentNode }) {
             <thead>
               <tr>
                 <th>Employee</th>
-                <th>Designation &amp; Grade</th>
+                <th>Designation</th>
                 <th>Type</th>
                 <th>Status</th>
                 <th>Reports To</th>
@@ -178,7 +178,6 @@ function DepartmentEmployeesPanel({ dept }: { dept: DepartmentNode }) {
                   </td>
                   <td className="small">
                     {e.designation?.name ?? '—'}
-                    {e.grade && <div className="muted">{e.grade.name} ({e.grade.code})</div>}
                   </td>
                   <td className="small">{label(e.employmentType)}</td>
                   <td>

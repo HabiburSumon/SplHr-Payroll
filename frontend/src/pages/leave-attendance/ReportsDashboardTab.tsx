@@ -20,15 +20,15 @@ type ReportKind =
 
 type PeriodMode = 'daily' | 'monthly' | 'range';
 
-const REPORT_OPTIONS: { id: ReportKind; label: string }[] = [
-  { id: 'daily', label: 'Daily / Log Attendance Report' },
-  { id: 'monthly', label: 'Attendance & Payroll Summary' },
-  { id: 'late_early', label: 'Late & Early Departure Report' },
-  { id: 'absent', label: 'Absenteeism Report' },
-  { id: 'leave_balance', label: 'Leave Balance Report' },
-  { id: 'leave_history', label: 'Leave Application History' },
-  { id: 'overtime', label: 'Overtime Report' },
-  { id: 'shift_roster', label: 'Shift Roster Report' },
+const REPORT_OPTIONS: { id: ReportKind; label: string; group: 'attendance' | 'leave' }[] = [
+  { id: 'daily', label: 'Daily / Log Attendance Report', group: 'attendance' },
+  { id: 'monthly', label: 'Attendance & Payroll Summary', group: 'attendance' },
+  { id: 'late_early', label: 'Late & Early Departure Report', group: 'attendance' },
+  { id: 'absent', label: 'Absenteeism Report', group: 'attendance' },
+  { id: 'leave_balance', label: 'Leave Balance Report', group: 'leave' },
+  { id: 'leave_history', label: 'Leave Application History', group: 'leave' },
+  { id: 'overtime', label: 'Overtime Report', group: 'attendance' },
+  { id: 'shift_roster', label: 'Shift Roster Report', group: 'attendance' },
 ];
 
 function addDaysIso(baseIso: string, delta: number): string {
@@ -38,12 +38,14 @@ function addDaysIso(baseIso: string, delta: number): string {
 }
 
 export default function ReportsDashboardTab({
+  scope = 'all',
   canReadAtt,
   canExportAtt,
   canReadLeave,
   isOwnScope = false,
   ownEmployeeId = null,
 }: {
+  scope?: 'all' | 'attendance' | 'leave';
   canReadAtt: boolean;
   canExportAtt: boolean;
   canReadLeave: boolean;
@@ -51,8 +53,11 @@ export default function ReportsDashboardTab({
   ownEmployeeId?: string | null;
 }) {
   const today = todayIso();
+  const visibleReports =
+    scope === 'all' ? REPORT_OPTIONS : REPORT_OPTIONS.filter((r) => r.group === scope);
+  const defaultReport: ReportKind = scope === 'leave' ? 'leave_balance' : 'daily';
   const [showKpis, setShowKpis] = useState(false);
-  const [report, setReport] = useState<ReportKind>('daily');
+  const [report, setReport] = useState<ReportKind>(defaultReport);
   const [periodMode, setPeriodMode] = useState<PeriodMode>('monthly');
   const [month, setMonth] = useState(thisMonth());
   const [date, setDate] = useState(today);
@@ -150,7 +155,7 @@ export default function ReportsDashboardTab({
             <div className="la-report-filters">
               <Field label="Report Type" htmlFor="rep-type">
                 <select id="rep-type" value={report} onChange={(e) => onReportChange(e.target.value as ReportKind)}>
-                  {REPORT_OPTIONS.map((r) => (
+                  {visibleReports.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.label}
                     </option>

@@ -19,7 +19,7 @@ export function configureApp(app: INestApplication, config: ConfigService) {
   app.enableCors({
     origin: config.get<string>('CORS_ORIGINS', '').split(',').map((s) => s.trim()).filter(Boolean),
     credentials: true,
-    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     exposedHeaders: ['Content-Disposition', 'x-request-id'],
   });
   app.useGlobalPipes(

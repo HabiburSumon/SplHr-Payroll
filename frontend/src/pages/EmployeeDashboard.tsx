@@ -24,7 +24,6 @@ import {
   useNotifications,
   useUnreadNotifications,
 } from '../lib/notifications';
-import { OrgOverview } from './Dashboard';
 
 const EMP_STATUS_TONE = { active: 'green', on_notice: 'amber', separated: 'red', inactive: undefined } as const;
 const SESSION_TONE = { completed: 'green', planned: 'teal', cancelled: undefined } as const;
@@ -135,7 +134,6 @@ export default function EmployeeDashboard() {
   const markRead = useMarkNotificationRead();
   const markAllRead = useMarkAllNotificationsRead();
 
-  const byCategory = unreadSummary.data?.byCategory ?? {};
   const unreadTotal = unreadSummary.data?.count ?? 0;
   const unreadItems = unreadFeed.data?.data ?? [];
 
@@ -162,7 +160,6 @@ export default function EmployeeDashboard() {
   const totalRemainingLeave = roundDays(displayBalances.reduce((s, b) => s + Number(b.balance), 0));
   const recentLeaves = leaveRequestsQuery.data?.data ?? [];
   const pendingLeaveCount = recentLeaves.filter((r) => r.status === 'pending').length;
-  const leaveUnreadCount = (byCategory.leave ?? 0) + (byCategory.attendance ?? 0);
 
   return (
     <div className="emp-dash">
@@ -204,13 +201,16 @@ export default function EmployeeDashboard() {
             </Link>
           )}
           {canReadLeave && (
-            <Link className="btn emp-hero-btn" to="/leave-attendance">
-              Leave &amp; attendance
+            <Link className="btn emp-hero-btn" to="/leave">
+              Leave
             </Link>
           )}
-          {canReadTraining && (
-            <Link className="btn emp-hero-btn" to="/training">
-              Training tracker
+          <Link className="btn emp-hero-btn" to="/attendance">
+            Attendance
+          </Link>
+          {can('movement:read') && (
+            <Link className="btn emp-hero-btn" to="/movements">
+              Movement &amp; Conveyance Claims
             </Link>
           )}
           {canSubmitSeparation && (
@@ -317,7 +317,7 @@ export default function EmployeeDashboard() {
               ? probationDays >= 0
                 ? `Probation ends in ${probationDays} day${probationDays === 1 ? '' : 's'}`
                 : `Probation review overdue by ${-probationDays} day${-probationDays === 1 ? '' : 's'}`
-              : emp?.unit?.name ?? emp?.workLocation ?? 'Standard schedule'
+              : emp?.workLocation ?? 'Standard schedule'
           }
           loading={canReadEmployee && empQuery.isLoading}
         />
@@ -331,14 +331,12 @@ export default function EmployeeDashboard() {
         />
 
         <SnapshotCard
-          label="Reporting & grade"
+          label="Reporting manager"
           value={emp?.manager ? fullName(emp.manager) : emp?.department?.name ?? '—'}
           sub={
             emp?.manager
-              ? [emp.department?.name, emp.grade ? `${emp.grade.name} (${emp.grade.code})` : null].filter(Boolean).join(' · ') || 'Direct manager'
-              : emp?.grade
-                ? `${emp.grade.name} (${emp.grade.code})`
-                : 'No reporting manager assigned'
+              ? emp.department?.name ?? 'Direct manager'
+              : 'No reporting manager assigned'
           }
           compactValue
           loading={canReadEmployee && empQuery.isLoading}
@@ -375,7 +373,7 @@ export default function EmployeeDashboard() {
               <div className="muted small">Annual leave assigned, carried forward, taken, and available balance</div>
             </div>
             {canReadLeave && (
-              <Link className="btn sm primary" to="/leave-attendance">
+              <Link className="btn sm primary" to="/leave">
                 Apply / manage leave
               </Link>
             )}
@@ -602,9 +600,8 @@ export default function EmployeeDashboard() {
                 {emp.probationEndDate && <DetailRow k="Probation ends">{formatDate(emp.probationEndDate)}</DetailRow>}
                 <DetailRow k="Department">{emp.department?.name}</DetailRow>
                 <DetailRow k="Designation">{emp.designation?.name}</DetailRow>
-                <DetailRow k="Grade">{emp.grade ? `${emp.grade.name} (${emp.grade.code})` : ''}</DetailRow>
-                <DetailRow k="Business & unit">
-                  {[emp.business ? `${emp.business.name ?? ''} (${emp.business.code})`.trim() : '', emp.unit?.name].filter(Boolean).join(' · ')}
+                <DetailRow k="Business">
+                  {emp.business ? `${emp.business.name ?? ''} (${emp.business.code})`.trim() : ''}
                 </DetailRow>
                 <DetailRow k="Reports to">
                   {emp.manager ? `${fullName(emp.manager)} (${emp.manager.employeeNo})` : ''}
@@ -617,7 +614,7 @@ export default function EmployeeDashboard() {
           )}
         </div>
 
-        {/* Right column: Profile summary, My Department, Self-service shortcuts */}
+        {/* Right column: Profile summary, My Department */}
         <div className="grid">
           {emp && (
             <section className="card card-pad" aria-label="Contact and personal summary">
@@ -686,136 +683,13 @@ export default function EmployeeDashboard() {
                 </dl>
               ) : (
                 <p className="muted small" style={{ margin: 0 }}>
-                  View all departments, reporting heads and grades in the directory.
+                  View all departments and reporting heads in the directory.
                 </p>
               )}
             </section>
           )}
-
-          <section className="card card-pad" aria-label="Self-service shortcuts">
-            <h2 style={{ marginBottom: 12 }}>Self-service &amp; directory</h2>
-            <div className="emp-shortcut-list">
-              {canReadEmployee && (
-                <ShortcutLink
-                  to={`/employees/${employeeId}`}
-                  title="My profile & background"
-                  sub="Personal info, education, work history & bank details"
-                  badge={
-                    byCategory.employee ? (
-                      <Badge tone="amber">{byCategory.employee} new</Badge>
-                    ) : undefined
-                  }
-                />
-              )}
-              {canReadLeave && (
-                <ShortcutLink
-                  to="/leave-attendance"
-                  title="Leave & attendance"
-                  sub="Check-in, leave requests, balances & shift schedule"
-                  badge={
-                    leaveUnreadCount > 0 ? (
-                      <Badge tone="amber">{leaveUnreadCount} new</Badge>
-                    ) : pendingLeaveCount > 0 ? (
-                      <Badge tone="amber">{pendingLeaveCount} pending</Badge>
-                    ) : undefined
-                  }
-                />
-              )}
-              {can('movement:read') && (
-                <ShortcutLink
-                  to="/movements"
-                  title="Movement & conveyance"
-                  sub="Log official visits, transport modes & export PDF bills"
-                />
-              )}
-              {canReadTraining && (
-                <ShortcutLink
-                  to="/training"
-                  title="Training & hours"
-                  sub="Check annual target progress and enrolled sessions"
-                  badge={
-                    byCategory.training ? (
-                      <Badge tone="amber">{byCategory.training} new</Badge>
-                    ) : undefined
-                  }
-                />
-              )}
-              {can('probation:read') && (
-                <ShortcutLink
-                  to="/probation"
-                  title="Probation tracker"
-                  sub="Review probation assessments and confirmations"
-                  badge={
-                    byCategory.probation ? (
-                      <Badge tone="amber">{byCategory.probation} new</Badge>
-                    ) : undefined
-                  }
-                />
-              )}
-              {can('recruitment:read') && (
-                <ShortcutLink
-                  to="/recruitment"
-                  title="Recruitment"
-                  sub="Track open requisitions and hiring KPIs"
-                  badge={
-                    byCategory.recruitment ? (
-                      <Badge tone="amber">{byCategory.recruitment} new</Badge>
-                    ) : undefined
-                  }
-                />
-              )}
-              {canReadDepartment && (
-                <ShortcutLink
-                  to="/departments"
-                  title="Departments"
-                  sub="Browse teams, department heads and org structure"
-                  badge={
-                    byCategory.department ? (
-                      <Badge tone="amber">{byCategory.department} new</Badge>
-                    ) : undefined
-                  }
-                />
-              )}
-              {can('designation:read') && (
-                <ShortcutLink
-                  to="/designations"
-                  title="Designations & grades"
-                  sub="View company job titles and grade levels"
-                />
-              )}
-              {can('org:read') && (
-                <ShortcutLink
-                  to="/organisation"
-                  title="Organisation & KPIs"
-                  sub="Business units and company HR targets"
-                />
-              )}
-              {(canSubmitSeparation || can('separation:read')) && (
-                <ShortcutLink
-                  to="/separations"
-                  title={can('separation:read') ? 'Resignation & separation' : 'My resignation'}
-                  sub={
-                    can('separation:read')
-                      ? 'Review separation records and attrition analytics'
-                      : openSeparation
-                        ? `Current status: ${label(openSeparation.status)}`
-                        : 'Submit or review resignation requests'
-                  }
-                  badge={
-                    byCategory.separation ? (
-                      <Badge tone="amber">{byCategory.separation} update{byCategory.separation === 1 ? '' : 's'}</Badge>
-                    ) : openSeparation ? (
-                      <Badge tone={SEP_TONE[openSeparation.status]}>{label(openSeparation.status)}</Badge>
-                    ) : undefined
-                  }
-                />
-              )}
-            </div>
-          </section>
         </div>
       </div>
-
-      {!isOwnScope && user && <OrgOverview scope={user.scope} showHeading />}
     </div>
   );
 }
@@ -857,20 +731,5 @@ function DetailRow({ k, children }: { k: string; children: ReactNode }) {
       <dt>{k}</dt>
       <dd>{children || '—'}</dd>
     </>
-  );
-}
-
-function ShortcutLink({ to, title, sub, badge }: { to: string; title: string; sub: string; badge?: ReactNode }) {
-  return (
-    <Link to={to} className="emp-shortcut">
-      <div className="emp-shortcut-copy">
-        <div className="emp-shortcut-title">
-          <strong>{title}</strong>
-          {badge}
-        </div>
-        <div className="muted small">{sub}</div>
-      </div>
-      <span className="emp-shortcut-arrow" aria-hidden="true">→</span>
-    </Link>
   );
 }

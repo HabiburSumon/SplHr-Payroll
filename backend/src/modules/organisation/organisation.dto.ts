@@ -3,7 +3,7 @@ import { Transform } from 'class-transformer';
 import { IsBoolean, IsObject, IsOptional, IsString, Length, Matches } from 'class-validator';
 
 export class CreateBusinessDto {
-  @ApiProperty({ example: 'STBL' })
+  @ApiProperty({ example: 'SPL' })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
   @Matches(/^[A-Z0-9]{2,10}$/, { message: 'code must be 2-10 letters or digits (it becomes the employee ID prefix)' })
   code: string;

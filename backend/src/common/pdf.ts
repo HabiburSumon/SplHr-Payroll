@@ -166,6 +166,7 @@ export interface ConveyanceBillEntry {
   purpose: string;
   transportMode: string;
   note?: string | null;
+  isFixedConveyance?: boolean;
   amount: number;
 }
 
@@ -276,7 +277,7 @@ export function buildConveyanceBillPdf(spec: ConveyanceBillSpec): Buffer {
           entry.purpose,
           entry.transportMode,
           entry.note ? 'Yes' : '-',
-          entry.amount.toFixed(2),
+          entry.isFixedConveyance ? 'Fixed' : entry.amount.toFixed(2),
         ];
         let cx = margin + 4;
         vals.forEach((val, ci) => {

@@ -17,8 +17,11 @@ import Recruitment from './pages/Recruitment';
 import Roles from './pages/Roles';
 import Separations from './pages/Separations';
 import Training from './pages/Training';
-import LeaveAttendance from './pages/LeaveAttendance';
+import Attendance from './pages/Attendance';
+import Leave from './pages/Leave';
 import Movements from './pages/Movements';
+import DailyLabour from './pages/DailyLabour';
+import Payroll from './pages/Payroll';
 import Users from './pages/Users';
 
 function Protected({ children, perm, anyOf }: { children: ReactNode; perm?: string; anyOf?: string[] }) {
@@ -29,6 +32,14 @@ function Protected({ children, perm, anyOf }: { children: ReactNode; perm?: stri
   if (user.mustChangePassword) return <Navigate to="/change-password" replace />;
   if ((perm && !can(perm)) || (anyOf && !anyOf.some((p) => can(p)))) return <div className="card card-pad"><h2>Access denied</h2><p className="muted">Your role does not include access to this page.</p></div>;
   return <>{children}</>;
+}
+
+function LeaveAttendanceRedirect() {
+  const loc = useLocation();
+  const tab = new URLSearchParams(loc.search).get('tab');
+  if (tab === 'leave') return <Navigate to="/leave" replace />;
+  if (tab === 'reports') return <Navigate to="/attendance?tab=reports" replace />;
+  return <Navigate to="/attendance" replace />;
 }
 
 function ChangePasswordRoute() {
@@ -54,8 +65,16 @@ export default function App() {
         <Route path="recruitment" element={<Protected perm="recruitment:read"><Recruitment /></Protected>} />
         <Route path="probation" element={<Protected perm="probation:read"><Probation /></Protected>} />
         <Route path="training" element={<Protected perm="training:read"><Training /></Protected>} />
-        <Route path="leave-attendance" element={<Protected anyOf={['leave:read', 'attendance:read']}><LeaveAttendance /></Protected>} />
+        <Route path="attendance" element={<Protected perm="attendance:read"><Attendance /></Protected>} />
+        <Route path="leave" element={<Protected anyOf={['leave:read', 'leave:approve']}><Leave /></Protected>} />
+        <Route path="leave-attendance" element={<Protected anyOf={['leave:read', 'attendance:read']}><LeaveAttendanceRedirect /></Protected>} />
         <Route path="movements" element={<Protected perm="movement:read"><Movements /></Protected>} />
+        <Route path="daily-labour" element={<Protected perm="labour:read"><DailyLabour /></Protected>} />
+        <Route path="payroll" element={<Protected perm="payroll:read"><Payroll section="runs" /></Protected>} />
+        <Route path="payroll/structures" element={<Protected perm="payroll:read"><Payroll section="structures" /></Protected>} />
+        <Route path="payroll/components" element={<Protected perm="payroll:read"><Payroll section="components" /></Protected>} />
+        <Route path="payroll/payslips" element={<Protected perm="payroll:read"><Payroll section="payslips" /></Protected>} />
+        <Route path="payroll/reports" element={<Protected perm="payroll:read"><Payroll section="reports" /></Protected>} />
         <Route path="separations" element={<Protected anyOf={['separation:read', 'separation:submit']}><Separations /></Protected>} />
         <Route path="organisation" element={<Protected perm="org:read"><Organisation /></Protected>} />
         <Route path="users" element={<Protected perm="user:read"><Users /></Protected>} />

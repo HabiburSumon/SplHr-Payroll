@@ -9,7 +9,8 @@ export type NotificationCategory =
   | 'department'
   | 'recruitment'
   | 'leave'
-  | 'attendance';
+  | 'attendance'
+  | 'payroll';
 
 @Entity('notifications')
 @Index(['userId', 'isRead', 'createdAt'])

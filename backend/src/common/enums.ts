@@ -37,3 +37,8 @@ export enum Gender {
   FEMALE = 'female',
   OTHER = 'other',
 }
+
+export enum MaritalStatus {
+  SINGLE = 'single',
+  MARRIED = 'married',
+}

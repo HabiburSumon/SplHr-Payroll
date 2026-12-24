@@ -99,4 +99,27 @@ describe('leave-attendance utilities', () => {
     expect(latePastMidnight.lateMinutes).toBe(135);
     expect(latePastMidnight.earlyLeaveMinutes).toBe(30);
   });
+
+  it('flips attendance status between present and late when shift start/end times change', () => {
+    // Employee punched 09:10 - 17:45
+    const underEarlyShift = evaluateShiftAttendance({
+      checkIn: '09:10',
+      checkOut: '17:45',
+      shift: { ...DAY_SHIFT, startTime: '08:30', endTime: '17:30', graceMinutes: 15 },
+      dayType: 'weekday',
+    });
+    expect(underEarlyShift.status).toBe(AttendanceStatus.LATE);
+    expect(underEarlyShift.lateMinutes).toBe(40);
+    expect(underEarlyShift.earlyLeaveMinutes).toBe(0);
+
+    const underLaterShift = evaluateShiftAttendance({
+      checkIn: '09:10',
+      checkOut: '17:45',
+      shift: { ...DAY_SHIFT, startTime: '09:30', endTime: '18:30', graceMinutes: 15 },
+      dayType: 'weekday',
+    });
+    expect(underLaterShift.status).toBe(AttendanceStatus.PRESENT);
+    expect(underLaterShift.lateMinutes).toBe(0);
+    expect(underLaterShift.earlyLeaveMinutes).toBe(45);
+  });
 });

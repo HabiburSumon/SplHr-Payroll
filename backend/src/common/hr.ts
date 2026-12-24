@@ -188,6 +188,32 @@ export function fmt(d: Date): DateStr {
 export function today(): DateStr {
   return fmt(new Date());
 }
+/** Current local wall-clock date (YYYY-MM-DD) and 24-hour time (HH:MM:SS) in the configured app timezone (default Asia/Dhaka, UTC+6). */
+export function localDateTime(now: Date = new Date(), timeZone: string = process.env.APP_TIMEZONE || 'Asia/Dhaka'): { date: DateStr; time: string } {
+  const safeTz = (() => {
+    try {
+      Intl.DateTimeFormat('en-CA', { timeZone });
+      return timeZone;
+    } catch {
+      return 'Asia/Dhaka';
+    }
+  })();
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: safeTz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+  const pick = (type: string) => parts.find((p) => p.type === type)?.value ?? '00';
+  return {
+    date: `${pick('year')}-${pick('month')}-${pick('day')}`,
+    time: `${pick('hour')}:${pick('minute')}:${pick('second')}`,
+  };
+}
 export function daysBetween(from: DateStr, to: DateStr): number {
   return Math.round((toDate(to).getTime() - toDate(from).getTime()) / 86_400_000);
 }

@@ -1,6 +1,6 @@
 import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 
-/** A company in the group (e.g. STBL, Unisoft, 1000Fix). Its code prefixes employee numbers: STBL-001. */
+/** A company in the group (e.g. SPL, Unisoft, 1000Fix). Its code prefixes employee numbers: SPL-001. */
 @Entity('business_concerns')
 export class BusinessConcern {
   @PrimaryGeneratedColumn('uuid')

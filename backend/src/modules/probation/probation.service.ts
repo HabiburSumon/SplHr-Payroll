@@ -1,11 +1,12 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, IsNull, Repository } from 'typeorm';
 import { Page, toPage } from '../../common/dto/pagination.dto';
 import { EmploymentType } from '../../common/enums';
 import {
-  ACTIVE_PROBATION, ExitCategory, ProbationDecision, ProbationStatus, addDays, addMonths, monthRange, probationEnd, today, daysBetween, inRange,
+  ACTIVE_PROBATION, ExitCategory, ProbationDecision, ProbationStatus, addDays, addMonths, localDateTime, monthRange, probationEnd, today, daysBetween, inRange,
 } from '../../common/hr';
 import { AuthUser, RequestMeta } from '../../common/types';
 import { XLSX_TYPE, buildWorkbook } from '../../common/xlsx';
@@ -25,7 +26,7 @@ const nameOf = (e: { firstName: string; lastName?: string | null }) => `${e.firs
 const dayOf = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 
 @Injectable()
-export class ProbationService {
+export class ProbationService implements OnModuleInit {
   private readonly logger = new Logger(ProbationService.name);
 
   constructor(
@@ -76,24 +77,177 @@ export class ProbationService {
     });
   }
 
-  async ensureRecord(employeeId: string): Promise<boolean> {
-    const emp = await this.employees.findOne({ where: { id: employeeId } });
-    if (!emp || emp.employmentType !== EmploymentType.PROBATION) return false;
-    if (await this.repo.exists({ where: { employeeId } })) return false;
-    const defMonths = (await this.settings.all())['probation.defaultMonths'];
-    const end = emp.probationEndDate && emp.probationEndDate >= emp.joiningDate ? emp.probationEndDate : probationEnd(emp.joiningDate, defMonths);
-    const months = emp.probationEndDate ? Math.min(24, Math.max(1, monthsBetween(emp.joiningDate, addDays(end, 1)))) : defMonths;
-    await this.repo.save(this.repo.create({ employeeId, startDate: emp.joiningDate, probationMonths: months, originalEndDate: end, endDate: end }));
+  onModuleInit() {
+    // Run asynchronously after boot so startup is never blocked
+    setTimeout(() => {
+      void this.runScheduledAutoConfirm();
+    }, 3000);
+  }
+
+  @Cron(CronExpression.EVERY_DAY_AT_1AM)
+  async runScheduledAutoConfirm() {
+    try {
+      const res = await this.autoConfirmDueProbations();
+      if (res.backfilledDates || res.created || res.confirmed) {
+        this.logger.log(
+          `Probation auto-check: backfilledDates=${res.backfilledDates}, created=${res.created}, confirmed=${res.confirmed}`,
+        );
+      }
+    } catch (e) {
+      this.logger.warn(`Probation auto-confirm failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  /**
+   * Auto-sets missing 6-month probation_end_date from joining_date and auto-confirms
+   * any active probation record whose end date has been reached.
+   */
+  async autoConfirmDueProbations(onDate: string = localDateTime().date): Promise<{
+    backfilledDates: number;
+    created: number;
+    confirmed: number;
+  }> {
+    const defMonths = Number((await this.settings.all())['probation.defaultMonths'] ?? 6) || 6;
+
+    // 1. Backfill missing probation_end_date for existing active (non-deleted) employees
+    const missingDates = await this.employees.find({
+      where: { probationEndDate: IsNull(), deletedAt: IsNull() },
+      select: { id: true, joiningDate: true, employmentType: true },
+    });
+    let backfilledDates = 0;
+    for (const emp of missingDates) {
+      if (!emp.joiningDate) continue;
+      const computedEnd = probationEnd(emp.joiningDate, defMonths);
+      await this.employees.update(emp.id, { probationEndDate: computedEnd });
+      backfilledDates++;
+    }
+
+    // 2. Ensure every probation employee (not deleted) has a ProbationRecord
+    const probEmps = await this.employees.find({
+      where: { employmentType: EmploymentType.PROBATION, deletedAt: IsNull() },
+      select: { id: true },
+    });
+    let created = 0;
+    for (const e of probEmps) {
+      if (await this.ensureRecord(e.id, false)) created++;
+    }
+
+    // 3. Auto-confirm active probation records whose end date is today or past
+    const dueRecords = await this.repo
+      .createQueryBuilder('p')
+      .innerJoinAndSelect('p.employee', 'e', 'e.deletedAt IS NULL')
+      .where('p.status IN (:...sts)', { sts: ACTIVE_PROBATION })
+      .andWhere('p.endDate <= :onDate', { onDate })
+      .getMany();
+
+    let confirmed = 0;
+    for (const rec of dueRecords) {
+      const done = await this.autoConfirmOne(rec, onDate);
+      if (done) confirmed++;
+    }
+
+    return { backfilledDates, created, confirmed };
+  }
+
+  private async autoConfirmOne(rec: ProbationRecord, onDate: string): Promise<boolean> {
+    if (!ACTIVE_PROBATION.includes(rec.status) || rec.endDate > onDate) return false;
+    const emp = rec.employee;
+    if (!emp || emp.deletedAt) return false;
+
+    const confirmDate = rec.endDate;
+    const autoNote = `Auto-confirmed after completing ${rec.probationMonths}-month probation period`;
+    const remarks = rec.remarks?.includes('Auto-confirmed') ? rec.remarks : [rec.remarks, autoNote].filter(Boolean).join(' | ');
+
+    await this.dataSource.transaction(async (m) => {
+      await m.update(ProbationRecord, rec.id, {
+        status: ProbationStatus.CONFIRMED,
+        confirmationDate: confirmDate,
+        closedOn: onDate,
+        finalDecision: 'permanent',
+        remarks,
+      });
+      await m.update(Employee, emp.id, {
+        employmentType: EmploymentType.PERMANENT,
+        confirmationDate: emp.confirmationDate ?? confirmDate,
+        probationEndDate: emp.probationEndDate ?? rec.endDate,
+      });
+      await m.insert(EmployeeChange, [
+        {
+          employeeId: emp.id,
+          field: 'employmentType',
+          oldValue: emp.employmentType,
+          newValue: EmploymentType.PERMANENT,
+          changedBy: null,
+          changedByEmail: 'system@auto-confirm',
+        },
+        {
+          employeeId: emp.id,
+          field: 'confirmationDate',
+          oldValue: emp.confirmationDate,
+          newValue: emp.confirmationDate ?? confirmDate,
+          changedBy: null,
+          changedByEmail: 'system@auto-confirm',
+        },
+      ]);
+    });
+
+    await this.notifications.notifyEmployees([emp.id], {
+      category: 'probation',
+      action: 'probation.confirm',
+      title: 'Probation auto-confirmed',
+      message: `Congratulations! You have completed your ${rec.probationMonths}-month probation period and have been automatically confirmed as Permanent effective ${confirmDate}.`,
+      link: `/employees/${emp.id}`,
+      entity: 'probation',
+      entityId: rec.id,
+    });
     return true;
   }
 
-  /** One-off backfill for people who were on probation before the tracker existed. */
+  async ensureRecord(employeeId: string, allowAutoConfirm = true): Promise<boolean> {
+    const emp = await this.employees.findOne({ where: { id: employeeId, deletedAt: IsNull() } });
+    if (!emp) return false;
+    const defMonths = Number((await this.settings.all())['probation.defaultMonths'] ?? 6) || 6;
+
+    // Ensure employee always has probationEndDate set to 6 months after joiningDate
+    const computedEnd = emp.joiningDate ? probationEnd(emp.joiningDate, defMonths) : null;
+    if (computedEnd && !emp.probationEndDate) {
+      emp.probationEndDate = computedEnd;
+      await this.employees.update(emp.id, { probationEndDate: computedEnd });
+    }
+
+    if (emp.employmentType !== EmploymentType.PROBATION) return false;
+
+    let rec = await this.repo.findOne({ where: { employeeId }, relations: { employee: true } });
+    let created = false;
+    if (!rec) {
+      const end = emp.probationEndDate && emp.probationEndDate >= emp.joiningDate ? emp.probationEndDate : probationEnd(emp.joiningDate, defMonths);
+      const months = emp.probationEndDate ? Math.min(24, Math.max(1, monthsBetween(emp.joiningDate, addDays(end, 1)))) : defMonths;
+      const saved = await this.repo.save(
+        this.repo.create({ employeeId, startDate: emp.joiningDate, probationMonths: months, originalEndDate: end, endDate: end }),
+      );
+      rec = { ...saved, employee: emp } as ProbationRecord;
+      created = true;
+    } else if (rec.startDate !== emp.joiningDate && ACTIVE_PROBATION.includes(rec.status) && rec.extensions.length === 0) {
+      // Joining date changed on an unextended active probation record -> sync dates
+      const end = emp.probationEndDate && emp.probationEndDate >= emp.joiningDate ? emp.probationEndDate : probationEnd(emp.joiningDate, defMonths);
+      await this.repo.update(rec.id, { startDate: emp.joiningDate, originalEndDate: end, endDate: end });
+      rec.startDate = emp.joiningDate;
+      rec.originalEndDate = end;
+      rec.endDate = end;
+      rec.employee = emp;
+    }
+
+    if (allowAutoConfirm && rec && ACTIVE_PROBATION.includes(rec.status) && rec.endDate <= localDateTime().date) {
+      await this.autoConfirmOne(rec, localDateTime().date);
+    }
+    return created;
+  }
+
+  /** Backfill missing probation end dates, create missing records, and auto-confirm due probations. */
   async sync(actor: AuthUser, meta: RequestMeta) {
-    const ids = await this.employees.createQueryBuilder('e').select('e.id').where('e.employmentType = :t', { t: EmploymentType.PROBATION }).getMany();
-    let created = 0;
-    for (const e of ids) if (await this.ensureRecord(e.id)) created++;
-    await this.audit.log({ action: 'probation.sync', actor, entity: 'probation', after: { created }, meta });
-    return { created };
+    const result = await this.autoConfirmDueProbations();
+    await this.audit.log({ action: 'probation.sync', actor, entity: 'probation', after: result, meta });
+    return result;
   }
 
   // ------------------------------------------------------------------ reads

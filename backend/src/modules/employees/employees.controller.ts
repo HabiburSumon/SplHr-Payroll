@@ -20,9 +20,10 @@ import { ApiBearerAuth, ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsOptional } from 'class-validator';
 import { memoryStorage } from 'multer';
+import { PDF_MIME } from '../../export/letterhead/smartPropertiesPad';
 import { CurrentUser, Public, ReqMeta, RequirePermissions } from '../../common/decorators';
 import { AuthUser, RequestMeta } from '../../common/types';
-import { CreateEmployeeDto, EducationDto, ExperienceDto, ListEmployeesDto, UpdateEmployeeDto } from './employees.dto';
+import { CommitDocxImportDto, CreateEmployeeDto, EducationDto, ExperienceDto, ListEmployeesDto, UpdateEmployeeDto } from './employees.dto';
 import { EmployeesService } from './employees.service';
 
 class ImportQueryDto {
@@ -33,6 +34,7 @@ class ImportQueryDto {
 }
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 @ApiTags('employees')
 @ApiBearerAuth()
@@ -60,6 +62,60 @@ export class EmployeesController {
       type: XLSX,
       disposition: 'attachment; filename="employee-import-template.xlsx"',
     });
+  }
+
+  @Get('import/docx-template')
+  @RequirePermissions('employee:import')
+  docxTemplate() {
+    return new StreamableFile(this.employees.docxImportTemplate(), {
+      type: DOCX,
+      disposition: 'attachment; filename="Employee-List-Sample.docx"',
+    });
+  }
+
+  @Post('import/docx/preview')
+  @HttpCode(200)
+  @RequirePermissions('employee:import')
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } } } })
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
+  previewDocx(@UploadedFile() file: { buffer: Buffer; originalname: string } | undefined) {
+    if (!file) throw new BadRequestException('Attach a .docx file in the "file" field');
+    return this.employees.previewDocxImport(file);
+  }
+
+  @Post('import/docx/commit')
+  @HttpCode(200)
+  @RequirePermissions('employee:import')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
+  commitDocx(
+    @UploadedFile() file: { buffer: Buffer; originalname: string } | undefined,
+    @Body() body: CommitDocxImportDto,
+    @CurrentUser() user: AuthUser,
+    @ReqMeta() meta: RequestMeta,
+  ) {
+    if (!file) throw new BadRequestException('Attach a .docx file in the "file" field');
+    let parsedMappings: Record<string, string> = {};
+    if (body.projectMappings) {
+      try {
+        parsedMappings = JSON.parse(body.projectMappings);
+      } catch {
+        throw new BadRequestException('Invalid projectMappings JSON');
+      }
+    }
+    return this.employees.commitDocxImport(
+      file,
+      {
+        upsertPolicy: body.upsertPolicy ?? 'update',
+        projectMappings: parsedMappings,
+        applyTypoSuggestions: body.applyTypoSuggestions === true,
+        defaultEmploymentType: body.defaultEmploymentType,
+        defaultJoiningDate: body.defaultJoiningDate,
+      },
+      user,
+      meta,
+    );
   }
 
   @Post('import')
@@ -137,6 +193,17 @@ export class EmployeesController {
   async photo(@Param('id', ParseUUIDPipe) id: string, @Param('file') file: string) {
     const { buffer, mime } = await this.employees.readPhoto(id, file);
     return new StreamableFile(buffer, { type: mime, disposition: 'inline' });
+  }
+
+  @Get(':id/cv')
+  @RequirePermissions('employee:read')
+  async downloadCv(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthUser,
+    @ReqMeta() meta: RequestMeta,
+  ) {
+    const { buffer, filename } = await this.employees.exportCvPdf(id, user, meta);
+    return new StreamableFile(buffer, { type: PDF_MIME, disposition: `attachment; filename="${filename}"` });
   }
 
   @Get(':id/history')
